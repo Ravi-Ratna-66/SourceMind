@@ -86,7 +86,12 @@ def score_one(q: dict, rec: dict, is_video: bool, judge_cfg) -> dict:
     else:
         out["correct"], out["correct_method"] = None, "unjudged"
 
-    cited = C.inline_citations(answer, q["doc"], is_video)
+    seen, cited = set(), []
+    for it in C.resolved_citations(rec) + C.inline_citations(answer, q["doc"], is_video):
+        key = tuple(sorted(it.items()))
+        if key not in seen:
+            seen.add(key)
+            cited.append(it)
     out["inline_cite_precision"], out["inline_cite_recall"] = C.precision_recall(cited, gold)
     out["n_inline_citations"] = len(cited)
     shown_p, _ = C.precision_recall(rec.get("retrieved") or [], gold)

@@ -4,8 +4,12 @@ Citation metrics.
 Two different things are measured:
 
 1. **Inline citations**: the page / segment references the model writes in its
-   answer text, e.g. "(page 12)" or "(segment 04:32)". These are what a reader
-   checks, so precision/recall here is the user-facing citation quality.
+   answer text. 2.0 backends cite as "[n]" (or gpt-oss's native fullwidth
+   citation style, normalized server-side) resolved against rec["citations"] +
+   rec["retrieved"] (resolved_citations()); inline_citations() additionally
+   catches prose-style phrasing like "(page 12)" or "(segment 04:32)" some
+   models may use instead. score.py combines both -- precision/recall here is
+   the user-facing citation quality, what a reader actually checks.
 2. **Shown citations**: the citation cards the UI displays (the `citations`
    SSE event). In v1 these are simply every retrieved chunk, so their precision
    mostly measures how much irrelevant context is shown as "sources".
@@ -42,6 +46,23 @@ def inline_citations(answer: str, doc: str, is_video: bool) -> list[dict]:
         if key not in seen:
             seen.add(key)
             out.append(it)
+    return out
+
+
+def resolved_citations(rec: dict) -> list[dict]:
+    """The [n] citations the model actually wrote, already parsed and validated
+    server-side (rec["citations"], each carrying a 1-based `ref`) and resolved to
+    real doc/page or doc/start/end by indexing into rec["retrieved"] -- which the
+    harness built from the `context` SSE event, so it shares the same `ref`
+    numbering. Catches every citation style the server already understands
+    (plain "[n]" and gpt-oss's native fullwidth style), unlike inline_citations()
+    below, which only recognizes prose phrasing."""
+    retrieved = rec.get("retrieved") or []
+    out = []
+    for c in rec.get("citations") or []:
+        ref = c.get("ref")
+        if ref and 1 <= ref <= len(retrieved):
+            out.append(retrieved[ref - 1])
     return out
 
 

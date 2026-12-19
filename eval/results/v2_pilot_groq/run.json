@@ -1,0 +1,45 @@
+{
+  "arm": "v2_pilot_groq",
+  "description": "2.0 backend (RRF fusion, numbered citations, evidence check, multi-key Groq fallback) on groq, full pilot set.",
+  "started_at": "2026-12-19T05:48:48+00:00",
+  "backend_dir": "C:\\Gen-AI Projects\\SourceMind-main\\SourceMind-main\\backend",
+  "backend_git_sha": "6fba040e62316342ae7d3ac71c87094604a64af8",
+  "backend_dirty": true,
+  "dataset": "eval\\datasets\\pilot.jsonl",
+  "dataset_sha256": "efd4faddab48b94d926a0c7e8c1a0f27ab81328e8fa4e68d7a53a5954c1bb239",
+  "n_questions": 43,
+  "models": {
+    "provider": "groq",
+    "main": "openai/gpt-oss-120b",
+    "fast": "openai/gpt-oss-20b",
+    "embedding": "sentence-transformers/all-MiniLM-L6-v2"
+  },
+  "settings": {
+    "MMR_LAMBDA": 0.5,
+    "MMR_FETCH_K": 20,
+    "MMR_FINAL_K": 6,
+    "BM25_TOP_K": 10,
+    "DENSE_TOP_K": 10,
+    "PARENT_CHUNK_SIZE": 1500,
+    "CHILD_CHUNK_SIZE": 300,
+    "VIDEO_CHUNK_WORDS": 400
+  },
+  "overrides": {
+    "LLM_PROVIDER": "groq"
+  },
+  "source_ids": {
+    "ragas": "f7b24f13-76dd-43c8-94f8-3c3e35097391",
+    "self_rag": "27f16f9e-09e9-4e28-b9ea-e0e53b82ad0a",
+    "beir": "4ed6a003-852a-4c89-bec6-ad6a10c56936",
+    "nist_ai_rmf": "2dfe2db8-a1bf-4f7e-9660-292f692d8eec",
+    "nist_genai_profile": "5249b6f8-096f-424a-a77c-c7b27061a6f8",
+    "nist_csf": "64844a6b-f58f-4790-b75f-adccac22bdfb",
+    "nist_800_63b": "047ee418-af3c-491f-bf4e-da44f134a9e4",
+    "census_income": "1b177c6d-e132-438f-88fa-4658a16dbba1",
+    "fed_fsr": "6dc11f9c-4fc2-4e6d-9926-e8ee07bce2ed",
+    "mit_ai_lec1": "fef8f0b3-468b-4cd5-87c5-3e6db47abee4",
+    "mit_linalg_lec1": "4a1363f8-86c7-44c3-b913-fc130e096c45",
+    "mit_algo_lec1": "e3c79dc9-2f5f-49aa-91d4-1e837396df00"
+  },
+  "finished_at": "2026-12-19T06:02:17+00:00"
+}

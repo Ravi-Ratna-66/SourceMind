@@ -1,0 +1,9 @@
+# Full 43-question pilot benchmark on the current 2.0 backend, Groq provider.
+# (The original v1-as-shipped vs 2.0 comparison needs a `v1-as-shipped` git tag/
+# worktree that no longer exists in this repo's history, so this measures 2.0 alone.)
+name: v2_pilot_groq
+description: "2.0 backend (RRF fusion, numbered citations, evidence check, multi-key Groq fallback) on groq, full pilot set."
+dataset: eval/datasets/pilot.jsonl
+throttle_s: 4
+overrides:
+  LLM_PROVIDER: groq

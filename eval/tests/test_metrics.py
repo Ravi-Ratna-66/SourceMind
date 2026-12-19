@@ -82,6 +82,19 @@ def test_inline_segment_citations():
     assert cites == [{"doc": "v", "start": 272.0, "end": 332.0}]
 
 
+def test_resolved_citations_maps_ref_through_retrieved():
+    rec = {
+        "retrieved": [{"doc": "d", "page": 3}, {"doc": "d", "page": 9}],
+        "citations": [{"ref": 2}],
+    }
+    assert C.resolved_citations(rec) == [{"doc": "d", "page": 9}]
+
+
+def test_resolved_citations_ignores_out_of_range_ref():
+    rec = {"retrieved": [{"doc": "d", "page": 3}], "citations": [{"ref": 5}, {"ref": 1}]}
+    assert C.resolved_citations(rec) == [{"doc": "d", "page": 3}]
+
+
 def test_citation_precision_recall():
     cited = [{"doc": "d", "page": 3}, {"doc": "d", "page": 5}]
     p, r = C.precision_recall(cited, TWO_GOLD)
