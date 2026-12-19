@@ -100,6 +100,15 @@ class Settings(BaseSettings):
     # the production .env must set it to true (served over HTTPS).
     COOKIE_SECURE: bool = False
 
+    # Rate limiting (per-process, in-memory -- see core/ratelimit.py). Protects
+    # the shared LLM provider quota/bill and the CPU-heavy ingest pipeline from
+    # a single account; a multi-worker deployment would need a shared backend
+    # (e.g. Redis) instead, since these counters aren't shared across processes.
+    RATE_LIMIT_CHAT_PER_5MIN: int = 20
+    RATE_LIMIT_INGEST_PER_HOUR: int = 10
+    RATE_LIMIT_EVALUATE_PER_HOUR: int = 5
+    RATE_LIMIT_AUTH_PER_MINUTE: int = 10
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.BACKEND_CORS_ORIGINS.split(",") if o.strip()]

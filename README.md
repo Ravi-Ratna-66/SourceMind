@@ -320,7 +320,8 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 - **MCP (`mcp_server.py`) has no per-user auth.** It's a local stdio tool with unrestricted access to every source, by design — not yet part of the authenticated web app surface.
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
-- **Ingestion jobs run in-process, with no per-user rate limit.** A restart marks in-flight jobs as failed (re-upload them); there is no job queue, and nothing yet stops one user from running up the whole deployment's LLM/embedding load.
+- **Ingestion jobs run in-process.** A restart marks in-flight jobs as failed (re-upload them); there is no durable job queue yet.
+- **Rate limiting is in-memory and per-process.** `core/ratelimit.py` caps chat/ingest/evaluate per user and auth per IP, but counters reset on restart and aren't shared across workers — fine for the single-process deployment this runs as today; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
 - **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.
 
 ## Before you deploy anywhere public
@@ -342,15 +343,17 @@ open internet:
    session cookie over plain HTTP otherwise, so this one is self-enforcing.
 4. **Set `BACKEND_CORS_ORIGINS` to your real domain**, not the `localhost`
    default.
-5. **Add a rate limit in front of chat/ingest.** Nothing yet stops one account
-   from exhausting the LLM provider's free-tier quota or running up a paid
-   provider's bill (tracked in `docs/ROADMAP.md` Phase 9).
+5. **Rate limiting is per-process, in-memory.** It's on by default (chat,
+   ingest, evaluate per user; register/login per IP — see
+   `backend/core/ratelimit.py`), but if you ever run more than one backend
+   worker/process, put a shared backend (e.g. Redis) behind it first, since
+   each process currently counts independently.
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth.
 
-Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · a production (non-dev) Docker Compose file · per-user rate limiting · an ingestion job queue · a measured tool-calling agent compared against the fixed pipeline.
+Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · a production (non-dev) Docker Compose file · an ingestion job queue · a measured tool-calling agent compared against the fixed pipeline.
 
 ---
 

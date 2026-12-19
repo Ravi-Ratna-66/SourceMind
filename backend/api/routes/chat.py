@@ -8,15 +8,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from config import settings
 from core.agent_router import route_and_stream
 from core.auth import get_current_user
+from core.ratelimit import rate_limit
 from db.postgres import get_source, insert_chat_message
 from utils.streaming import SSE_HEADERS, event_stream
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
-@router.get("/stream")
+@router.get("/stream", dependencies=[Depends(rate_limit("chat", settings.RATE_LIMIT_CHAT_PER_5MIN, 300))])
 async def chat_stream(
     source_id: UUID = Query(..., description="UUID of the source to chat with"),
     question: str = Query(..., min_length=1),

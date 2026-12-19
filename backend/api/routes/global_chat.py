@@ -8,14 +8,16 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 
+from config import settings
 from core.agent_router import route_and_stream
 from core.auth import get_current_user
+from core.ratelimit import rate_limit
 from utils.streaming import SSE_HEADERS, event_stream
 
 router = APIRouter(prefix="/api/chat/global", tags=["chat"])
 
 
-@router.get("/stream")
+@router.get("/stream", dependencies=[Depends(rate_limit("chat", settings.RATE_LIMIT_CHAT_PER_5MIN, 300))])
 async def global_chat_stream(
     question: str = Query(..., min_length=1),
     history: Optional[str] = Query(None),

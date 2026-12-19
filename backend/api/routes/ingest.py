@@ -13,11 +13,15 @@ from config import settings
 from core.auth import get_current_user
 from core.document_pipeline import ingest_document
 from core.evaluator import evaluate_source
+from core.ratelimit import rate_limit
 from core.video_pipeline import ingest_video, ingest_video_file
 from db.postgres import create_source, get_source
 from utils.url_safety import UnsafeURLError, safe_upload_name, validate_video_url
 
-router = APIRouter(prefix="/api/ingest", tags=["ingest"])
+router = APIRouter(
+    prefix="/api/ingest", tags=["ingest"],
+    dependencies=[Depends(rate_limit("ingest", settings.RATE_LIMIT_INGEST_PER_HOUR, 3600))],
+)
 
 # Video file extensions accepted for direct upload.
 ALLOWED_VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}

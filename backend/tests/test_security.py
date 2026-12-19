@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes import ingest
+from core import ratelimit
 from core.auth import get_current_user
 from utils.url_safety import UnsafeURLError, safe_upload_name, validate_video_url
 
@@ -61,6 +62,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(ingest, "_ingest_doc_and_eval", noop)
     monkeypatch.setattr(ingest, "_ingest_video_and_eval", noop)
     monkeypatch.setattr(ingest.settings, "UPLOAD_DIR", str(tmp_path))
+    ratelimit.clear()
     app = FastAPI()
     app.include_router(ingest.router)
     app.dependency_overrides[get_current_user] = lambda: FAKE_USER_ID

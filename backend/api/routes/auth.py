@@ -9,9 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from api.schemas import UserLogin, UserPublic, UserRegister
 from config import settings
 from core.auth import create_access_token, get_current_user, hash_password, verify_password
+from core.ratelimit import rate_limit_by_ip
 from db.postgres import create_user, get_user_by_email, get_user_by_id
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+_auth_rate_limit = rate_limit_by_ip("auth", settings.RATE_LIMIT_AUTH_PER_MINUTE, 60)
 
 
 def _set_session_cookie(response: Response, user_id: UUID) -> None:
@@ -25,7 +27,7 @@ def _set_session_cookie(response: Response, user_id: UUID) -> None:
     )
 
 
-@router.post("/register", response_model=UserPublic, status_code=201)
+@router.post("/register", response_model=UserPublic, status_code=201, dependencies=[Depends(_auth_rate_limit)])
 async def register(payload: UserRegister, response: Response):
     if await get_user_by_email(payload.email):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
@@ -35,7 +37,7 @@ async def register(payload: UserRegister, response: Response):
     return UserPublic(**row)
 
 
-@router.post("/login", response_model=UserPublic)
+@router.post("/login", response_model=UserPublic, dependencies=[Depends(_auth_rate_limit)])
 async def login(payload: UserLogin, response: Response):
     row = await get_user_by_email(payload.email)
     if not row or not verify_password(payload.password, row["password_hash"]):

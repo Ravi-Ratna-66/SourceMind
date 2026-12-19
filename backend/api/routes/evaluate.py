@@ -6,14 +6,19 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api.schemas import EvalResultModel
+from config import settings
 from core.auth import get_current_user
 from core.evaluator import evaluate_source
+from core.ratelimit import rate_limit
 from db.postgres import get_eval_result, get_source
 
 router = APIRouter(prefix="/api/evaluate", tags=["evaluate"])
 
 
-@router.post("/{source_id}")
+@router.post(
+    "/{source_id}",
+    dependencies=[Depends(rate_limit("evaluate", settings.RATE_LIMIT_EVALUATE_PER_HOUR, 3600))],
+)
 async def trigger_evaluation(
     source_id: UUID, background_tasks: BackgroundTasks, user: UUID = Depends(get_current_user),
 ):
