@@ -1,0 +1,45 @@
+{
+  "arm": "v2_crag_groq",
+  "description": "2.0 backend + CRAG corrective re-retrieval, on groq, full pilot set.",
+  "started_at": "2026-12-19T06:42:49+00:00",
+  "backend_dir": "C:\\Gen-AI Projects\\SourceMind-main\\SourceMind-main\\backend",
+  "backend_git_sha": "6fba040e62316342ae7d3ac71c87094604a64af8",
+  "backend_dirty": true,
+  "dataset": "eval\\datasets\\pilot.jsonl",
+  "dataset_sha256": "efd4faddab48b94d926a0c7e8c1a0f27ab81328e8fa4e68d7a53a5954c1bb239",
+  "n_questions": 43,
+  "models": {
+    "provider": "groq",
+    "main": "openai/gpt-oss-120b",
+    "fast": "openai/gpt-oss-20b",
+    "embedding": "sentence-transformers/all-MiniLM-L6-v2"
+  },
+  "settings": {
+    "MMR_LAMBDA": 0.5,
+    "MMR_FETCH_K": 20,
+    "MMR_FINAL_K": 6,
+    "BM25_TOP_K": 10,
+    "DENSE_TOP_K": 10,
+    "PARENT_CHUNK_SIZE": 1500,
+    "CHILD_CHUNK_SIZE": 300,
+    "VIDEO_CHUNK_WORDS": 400
+  },
+  "overrides": {
+    "LLM_PROVIDER": "groq"
+  },
+  "source_ids": {
+    "ragas": "60a25ad4-44cd-410a-850a-c2118d1d4f4f",
+    "self_rag": "1abb017e-3372-435c-835d-0d2898f5fa85",
+    "beir": "46777ed4-4e10-4a79-985b-853203071fac",
+    "nist_ai_rmf": "b3683e12-5757-4b36-a1c1-ab09547965d3",
+    "nist_genai_profile": "e882fcfb-a7ca-4ce1-8a35-20fa171feb78",
+    "nist_csf": "04ba3ffa-5cd1-4feb-a537-a7ed80b3ceba",
+    "nist_800_63b": "e59abcf5-bd03-41a8-84b3-97b1be87b200",
+    "census_income": "75c19fab-e483-4bc9-b8f3-8759e98a78c4",
+    "fed_fsr": "6d83de9e-4d6c-48be-9fe5-06a4c9739eef",
+    "mit_ai_lec1": "f452a78b-0747-42ae-a2fb-1d181e5035ab",
+    "mit_linalg_lec1": "e4fb89ea-7708-4719-94cc-4cd50651ef8a",
+    "mit_algo_lec1": "128d726e-4954-447d-8f4b-0a0690aea9fb"
+  },
+  "finished_at": "2026-12-19T06:57:39+00:00"
+}

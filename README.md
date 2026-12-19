@@ -215,13 +215,14 @@ Quality where it matters, speed everywhere else — this split is what keeps the
 
 ### Choosing the LLM provider
 
-Set `LLM_PROVIDER` in `backend/.env` and restart the backend. Exactly one provider is used; if its key is missing the app reports a clear configuration error, and there is **no automatic fallback**, so an answer never silently comes from a different model.
+Set `LLM_PROVIDER` in `backend/.env` and restart the backend to pick the **primary** provider. The app automatically chains that primary with every other provider in `FREE_PROVIDERS` (`groq` → `cloudflare` → `gemini`, in that fixed order, via LangChain's `.with_fallbacks()`): if a call fails for any reason — rate limit, invalid key, quota, timeout — it's silently retried on the next configured free provider. `deepseek` is paid and is **never** auto-selected; switch to it by hand in `LLM_PROVIDER` if every free provider is exhausted for the day. `/health` reports only the configured primary, not which provider actually answered a given request.
 
 | `LLM_PROVIDER` | Models (main / fast) | Cost | Notes |
 |---|---|---|---|
 | `groq` (default) | `openai/gpt-oss-120b` / `openai/gpt-oss-20b` | free tier, 200K tokens/day per model | about 50 questions/day on the free tier |
-| `deepseek` | `deepseek-flash` / `deepseek-flash` | ~$0.001 per question (measured) | thinking mode disabled; no daily cap |
+| `deepseek` | `deepseek-flash` / `deepseek-flash` | ~$0.001 per question (measured) | thinking mode disabled; no daily cap; paid-only, never an automatic fallback |
 | `cloudflare` | `@cf/openai/gpt-oss-120b` / `-20b` | free 10,000 Neurons/day (~280 Neurons per question measured, so ~35 questions/day) | same models as Groq; streaming works; keep the account on the Free plan so going over the allowance fails instead of billing |
+| `gemini` | `gemini-flash-latest` / `gemini-3.1-flash-lite` | free tier (rate-limited) | Pro-tier Gemini models (e.g. `gemini-2.5-pro`) 404 for new/free-tier API keys until billing is enabled |
 
 **Measured on 5 benchmark questions, all three providers** (factoid, exact ID, comparative, multi-hop, unanswerable; full pipeline, no cache; [`eval/results/v2_*_compare5`](eval/results/)): both providers answered the factoid, exact-ID and comparative questions correctly and refused the unanswerable one. DeepSeek used 19.4K input / 1.4K output tokens in total (about **$0.004**, off-peak price) with a 10.9 s median latency; Groq used 20.8K / 5.6K tokens (gpt-oss reasoning tokens count as output) with a 17.8 s median. On the multi-hop question neither had the second page in context: Groq refused and DeepSeek gave the half it could cite and said the rest was missing. Cloudflare (same gpt-oss models) also answered the factoid, exact-ID and comparative questions correctly and refused the unanswerable one, using 33.2K input / 5.1K output tokens (about 750–1,400 Neurons, within the free tier) with a 22.1 s median latency; it routed the multi-hop question as simple and refused it. Five questions is a smoke test, not a benchmark.
 
@@ -316,17 +317,16 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 
 - **No full benchmark result yet.** The harness, corpus and a 43-question pilot set exist in [`eval/`](eval/), but the full as-shipped vs 2.0 comparison has not been run, so this README claims no accuracy numbers. The per-source RAGAS scores are a synthetic self-check, not a benchmark.
 - **Single-user, local only.** There is no authentication; run it on your own machine, not on a public server. "Isolation" means per-source filtering, which is tested.
-- **No corrective re-retrieval.** When the evidence is insufficient the app says so; it does not yet retry with a rewritten query.
-- **No automatic provider fallback** (by design). If the provider hits its rate limit, the chat shows a clear error; switch `LLM_PROVIDER` to continue.
+- **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
 - **Ingestion jobs run in-process.** A restart marks in-flight jobs as failed (re-upload them); there is no job queue.
 - **Backend tests aren't in CI yet.** They need the full ML stack (torch) plus Postgres and Qdrant. CI runs lint, the eval unit tests, dataset validation and the frontend build.
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · MCP server · backend tests.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests.
 
-Next: run the full benchmark (as-shipped vs 2.0) · cross-encoder reranker ablation · corrective re-retrieval · multi-user auth · backend tests in CI · a measured tool-calling agent compared against the fixed pipeline.
+Next: run the full benchmark (as-shipped vs 2.0) · cross-encoder reranker ablation · multi-user auth · backend tests in CI · a measured tool-calling agent compared against the fixed pipeline.
 
 ---
 

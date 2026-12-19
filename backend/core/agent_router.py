@@ -40,15 +40,62 @@ from core.rag_engine import (
 )
 
 
+REWRITE_PROMPT = """\
+A document search for the question below returned no results. Rewrite it as a
+different search query more likely to match the document's actual wording --
+try different keywords, synonyms, or a more specific or more general phrasing.
+Preserve the original intent. Return ONLY the rewritten query, no preamble.
+
+Original question: {question}
+
+Rewritten search query:"""
+
+
+async def rewrite_query(question: str) -> str | None:
+    """Reword a question that returned nothing, for one corrective retry. None
+    on failure (caller then just keeps the empty result, same as before)."""
+    llm = get_fast_llm()
+    try:
+        resp = await llm.ainvoke(REWRITE_PROMPT.format(question=question))
+        text = resp.content if hasattr(resp, "content") else str(resp)
+        text = text.strip().splitlines()[0].strip() if text.strip() else ""
+        return text[:300] or None
+    except Exception as e:
+        print(f"[rewrite_query] failed: {e}")
+        return None
+
+
 async def _retrieve(state: "QueryState", query: str) -> list[dict[str, Any]]:
     """retrieve() that reports failed expansion steps to the client instead of
-    silently answering with a weaker pipeline."""
-    diag: dict[str, Any] = {}
-    chunks = await retrieve(query, source_id=state.get("source_id"), diagnostics=diag)
-    if diag.get("degraded"):
-        await state["emit"]({"type": "warning",
-                             "value": {"degraded": sorted(set(diag["degraded"]))}})
-    return chunks
+    silently answering with a weaker pipeline.
+
+    CRAG-style corrective retry: an empty result is the clearest, cheapest signal
+    that the query itself didn't match the corpus (as opposed to a low-confidence
+    partial match, which we don't have a calibrated threshold for) -- so on empty,
+    rewrite the query once and retry before giving up. Capped at one retry so a
+    persistently bad query can't loop; if the rewrite also comes back empty (or
+    rewriting itself fails), the caller gets the same empty list as before and
+    falls through to the existing "not found" answer, unchanged.
+    """
+    async def _search(q: str) -> list[dict[str, Any]]:
+        diag: dict[str, Any] = {}
+        chunks = await retrieve(q, source_id=state.get("source_id"), diagnostics=diag)
+        if diag.get("degraded"):
+            await state["emit"]({"type": "warning",
+                                 "value": {"degraded": sorted(set(diag["degraded"]))}})
+        return chunks
+
+    chunks = await _search(query)
+    if chunks:
+        return chunks
+
+    rewritten = await rewrite_query(query)
+    if not rewritten or rewritten.strip().lower() == query.strip().lower():
+        return chunks
+
+    await state["emit"]({"type": "warning",
+                         "value": {"corrective_retry": {"original": query, "rewritten": rewritten}}})
+    return await _search(rewritten)
 
 
 # -- Graph state -----------------------------------------------------------

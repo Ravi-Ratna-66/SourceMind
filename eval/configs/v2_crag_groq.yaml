@@ -1,0 +1,9 @@
+# Same pilot set and provider as v2_pilot_groq, after adding CRAG-style
+# corrective re-retrieval (one rewritten-query retry on empty retrieval) to
+# agent_router.py. Compare against eval/results/v2_pilot_groq/scores.json.
+name: v2_crag_groq
+description: "2.0 backend + CRAG corrective re-retrieval, on groq, full pilot set."
+dataset: eval/datasets/pilot.jsonl
+throttle_s: 4
+overrides:
+  LLM_PROVIDER: groq

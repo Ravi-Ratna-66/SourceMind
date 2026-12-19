@@ -75,7 +75,7 @@ class FakeLLM:
         return FakeChunk("simple")
 
 
-def collect(monkeypatch, answer, chunks, classify="simple"):
+def collect(monkeypatch, answer, chunks, classify="simple", rewrite=None):
     async def fake_classify(q):
         return classify
 
@@ -85,9 +85,16 @@ def collect(monkeypatch, answer, chunks, classify="simple"):
     async def fake_hydrate(c):
         return c
 
+    async def fake_rewrite_query(q):
+        return rewrite
+
     monkeypatch.setattr(agent_router, "classify_query", fake_classify)
     monkeypatch.setattr(agent_router, "retrieve", fake_retrieve)
     monkeypatch.setattr(agent_router, "hydrate_contexts", fake_hydrate)
+    # Default: rewrite "fails" (returns None), same as a real LLM miss -- keeps
+    # every pre-CRAG test's empty-retrieval behavior unchanged and, crucially,
+    # keeps these fake-LLM tests from making a real get_fast_llm() network call.
+    monkeypatch.setattr(agent_router, "rewrite_query", fake_rewrite_query)
     calls = {"llm": 0}
 
     def fake_main_llm(streaming=False):
@@ -124,6 +131,52 @@ def test_graph_abstains_without_llm_when_nothing_retrieved(monkeypatch):
     assert "".join(ev["token"]).strip() == NOT_FOUND_ANSWER
     assert ev["citations"] == [[]]
     assert ev["evidence"][0]["status"] == "insufficient"
+    assert calls["llm"] == 0
+
+
+def test_crag_retries_once_with_rewritten_query_on_empty_retrieval(monkeypatch):
+    good_chunks = [doc_chunk("a", 1)]
+    seen_queries = []
+
+    async def fake_classify(q):
+        return "simple"
+
+    async def fake_retrieve(q, source_id=None, diagnostics=None, **kw):
+        seen_queries.append(q)
+        return good_chunks if q == "rewritten query" else []
+
+    async def fake_hydrate(c):
+        return c
+
+    async def fake_rewrite_query(q):
+        return "rewritten query"
+
+    monkeypatch.setattr(agent_router, "classify_query", fake_classify)
+    monkeypatch.setattr(agent_router, "retrieve", fake_retrieve)
+    monkeypatch.setattr(agent_router, "hydrate_contexts", fake_hydrate)
+    monkeypatch.setattr(agent_router, "rewrite_query", fake_rewrite_query)
+    monkeypatch.setattr(rag_engine, "get_main_llm", lambda streaming=False: FakeLLM("X [1]."))
+
+    async def run():
+        return [ev async for ev in agent_router.route_and_stream("original query", "s1", [])]
+
+    events = asyncio.run(run())
+    by_type = {}
+    for ev in events:
+        by_type.setdefault(ev["type"], []).append(ev["value"])
+
+    assert seen_queries == ["original query", "rewritten query"]
+    assert by_type["warning"][0] == {
+        "corrective_retry": {"original": "original query", "rewritten": "rewritten query"}
+    }
+    assert len(by_type["context"][0]) == len(good_chunks)
+    assert by_type["evidence"][0]["status"] == "supported"
+
+
+def test_crag_does_not_retry_when_rewrite_fails(monkeypatch):
+    _, ev, calls = collect(monkeypatch, "should not be used", [], rewrite=None)
+    assert "".join(ev["token"]).strip() == NOT_FOUND_ANSWER
+    assert "warning" not in ev
     assert calls["llm"] == 0
 
 

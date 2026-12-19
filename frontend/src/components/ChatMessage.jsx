@@ -61,6 +61,14 @@ export default function ChatMessage({ msg }) {
               reduced retrieval
             </span>
           )}
+          {msg.warning?.corrective_retry && (
+            <span
+              title={`First search found nothing for "${msg.warning.corrective_retry.original}" — retried as "${msg.warning.corrective_retry.rewritten}"`}
+              className="eyebrow rounded-full border border-line px-2 py-0.5 text-[10px] text-ink-faint"
+            >
+              retried search
+            </span>
+          )}
           {msg.content && (
             <button
               onClick={copy}
