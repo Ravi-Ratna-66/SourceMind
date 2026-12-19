@@ -20,6 +20,10 @@ langchain-groq==0.2.0
 langchain-openai==0.2.2           # DeepSeek / Cloudflare (OpenAI-compatible APIs)
 langchain-huggingface==0.1.0
 langchain-mistralai==0.2.4        # RAGAS evaluator LLM (higher free-tier limits than Groq)
+langchain-google-genai==2.0.0     # Gemini provider. Pin exactly -- newer releases pull
+                                   # langchain-core 1.x (breaks this stack, see above) and a
+                                   # google-generativeai chain that bumps pydantic past 2.9.2
+                                   # (breaks mcp's fastmcp, which imports a pydantic internal).
 langgraph==0.2.34
 langsmith==0.1.147                # pinned <0.2 for langchain 0.3.x compatibility
 

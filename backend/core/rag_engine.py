@@ -22,7 +22,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from config import settings
 from core.hybrid_search import hybrid_search, reciprocal_rank_fusion
-from core.llm_providers import make_llm
+from core.llm_providers import make_llm_with_fallback
 from db.postgres import fetch_parent_chunks
 
 
@@ -31,11 +31,11 @@ from db.postgres import fetch_parent_chunks
 # "main" = final answers / synthesis; "fast" = every auxiliary step.
 
 def get_main_llm(streaming: bool = False):
-    return make_llm("main", temperature=0.2, streaming=streaming)
+    return make_llm_with_fallback("main", temperature=0.2, streaming=streaming)
 
 
 def get_fast_llm():
-    return make_llm("fast", temperature=0.3)
+    return make_llm_with_fallback("fast", temperature=0.3)
 
 
 # -- Multi-query + HyDE ----------------------------------------------------

@@ -9,13 +9,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")
 
-    # LLM provider for the app: "groq" | "deepseek" | "cloudflare".
+    # LLM provider for the app: "groq" | "deepseek" | "cloudflare" | "gemini".
     # Exactly one provider is used; there is no automatic fallback, so answers never
     # silently come from a different model.
     LLM_PROVIDER: str = "groq"
 
     # Groq
     GROQ_API_KEY: str = ""
+    # Extra Groq keys (comma-separated), each with its own separate 200K-tokens/day
+    # quota. make_llm_with_fallback() tries GROQ_API_KEY, then each of these in
+    # order, before moving on to the other free providers.
+    GROQ_API_KEYS_EXTRA: str = ""
     GROQ_MODEL_MAIN: str = "openai/gpt-oss-120b"
     GROQ_MODEL_FAST: str = "openai/gpt-oss-20b"
 
@@ -31,6 +35,13 @@ class Settings(BaseSettings):
     CLOUDFLARE_API_TOKEN: str = ""
     CLOUDFLARE_MODEL_MAIN: str = "@cf/openai/gpt-oss-120b"
     CLOUDFLARE_MODEL_FAST: str = "@cf/openai/gpt-oss-20b"
+
+    # Gemini (Google AI Studio API key). Pro-tier models (e.g. gemini-2.5-pro) 404
+    # for new/free-tier API keys until billing is enabled — "-latest" aliases track
+    # Google's current best model in each tier without hardcoding a version string.
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL_MAIN: str = "gemini-flash-latest"
+    GEMINI_MODEL_FAST: str = "gemini-3.1-flash-lite"
 
     # Mistral (used as the RAGAS evaluator LLM — higher free-tier limits than Groq)
     MISTRAL_API_KEY: str = ""
