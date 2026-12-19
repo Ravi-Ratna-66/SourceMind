@@ -56,7 +56,7 @@ export function useStreamingChat({ mode = "source", sourceId = null } = {}) {
           ? buildChatStreamUrl({ sourceId, question, history })
           : buildGlobalChatStreamUrl({ question, history });
 
-      const es = new EventSource(url);
+      const es = new EventSource(url, { withCredentials: true }); // send the session cookie
       esRef.current = es;
       setIsStreaming(true);
 

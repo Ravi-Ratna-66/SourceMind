@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routes import chat, evaluate, global_chat, ingest, sources
+from api.routes import auth, chat, evaluate, global_chat, ingest, sources
 from config import settings
 from db.postgres import Database, fail_interrupted_sources
 from db.qdrant import QdrantStore
@@ -47,6 +47,7 @@ app.add_middleware(
 
 
 # Routes
+app.include_router(auth.router)
 app.include_router(ingest.router)
 app.include_router(sources.router)
 app.include_router(chat.router)

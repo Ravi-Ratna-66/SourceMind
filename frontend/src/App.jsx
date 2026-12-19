@@ -1,9 +1,13 @@
-import { Routes, Route, Link, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Routes, Route, Link, Navigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Dashboard from "./pages/Dashboard.jsx";
 import ChatPage from "./pages/ChatPage.jsx";
 import GlobalChatPage from "./pages/GlobalChatPage.jsx";
 import SourceDetailPage from "./pages/SourceDetailPage.jsx";
+import LoginPage from "./pages/LoginPage.jsx";
+import RegisterPage from "./pages/RegisterPage.jsx";
+import { getMe, logout as apiLogout } from "./api/client";
 
 function NavLink({ to, children }) {
   const { pathname } = useLocation();
@@ -25,6 +29,33 @@ function NavLink({ to, children }) {
 
 export default function App() {
   const location = useLocation();
+  // undefined = still checking the session; null = logged out; object = logged in
+  const [user, setUser] = useState(undefined);
+
+  useEffect(() => {
+    getMe()
+      .then(setUser)
+      .catch(() => setUser(null));
+  }, []);
+
+  const handleLogout = async () => {
+    await apiLogout().catch(() => {});
+    setUser(null);
+  };
+
+  const isAuthRoute = location.pathname === "/login" || location.pathname === "/register";
+
+  if (user === undefined) {
+    return <div className="min-h-screen" />; // checking session; avoid a login-page flash
+  }
+
+  if (!user && !isAuthRoute) {
+    return <Navigate to="/login" replace />;
+  }
+  if (user && isAuthRoute) {
+    return <Navigate to="/" replace />;
+  }
+
   return (
     <div className="min-h-screen">
       <div className="atmosphere" />
@@ -44,12 +75,22 @@ export default function App() {
               Source<span className="italic text-emerald">Mind</span>
             </span>
           </Link>
-          <nav className="flex items-center gap-4 sm:gap-6">
-            <NavLink to="/">Library</NavLink>
-            <NavLink to="/global">
-              <span className="whitespace-nowrap">Global chat</span>
-            </NavLink>
-          </nav>
+          {!isAuthRoute && (
+            <nav className="flex items-center gap-4 sm:gap-6">
+              <NavLink to="/">Library</NavLink>
+              <NavLink to="/global">
+                <span className="whitespace-nowrap">Global chat</span>
+              </NavLink>
+              {user && (
+                <button
+                  onClick={handleLogout}
+                  className="text-sm text-ink-faint transition-colors hover:text-coral"
+                >
+                  Log out
+                </button>
+              )}
+            </nav>
+          )}
         </div>
       </header>
 
@@ -63,6 +104,8 @@ export default function App() {
             transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           >
             <Routes location={location}>
+              <Route path="/login" element={<LoginPage onAuthed={setUser} />} />
+              <Route path="/register" element={<RegisterPage onAuthed={setUser} />} />
               <Route path="/" element={<Dashboard />} />
               <Route path="/chat/:sourceId" element={<ChatPage />} />
               <Route path="/source/:sourceId" element={<SourceDetailPage />} />

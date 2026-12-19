@@ -59,6 +59,11 @@ class QdrantStore:
                     field_name="source_type",
                     field_schema=qm.PayloadSchemaType.KEYWORD,
                 )
+                await client.create_payload_index(
+                    collection_name=settings.QDRANT_COLLECTION,
+                    field_name="user_id",
+                    field_schema=qm.PayloadSchemaType.KEYWORD,
+                )
         except Exception as e:
             print(f"[qdrant] ensure_collection failed: {e}")
 
@@ -84,19 +89,18 @@ class QdrantStore:
         cls,
         query_vector: list[float],
         source_id: UUID | None = None,
+        user_id: UUID | None = None,
         top_k: int = 10,
         with_vectors: bool = False,
     ) -> list[dict[str, Any]]:
-        flt = None
+        """`user_id` scopes an otherwise-global (`source_id=None`) search to that
+        user's own sources; `None` (MCP / internal tooling) applies no owner filter."""
+        conditions = []
         if source_id is not None:
-            flt = qm.Filter(
-                must=[
-                    qm.FieldCondition(
-                        key="source_id",
-                        match=qm.MatchValue(value=str(source_id)),
-                    )
-                ]
-            )
+            conditions.append(qm.FieldCondition(key="source_id", match=qm.MatchValue(value=str(source_id))))
+        if user_id is not None:
+            conditions.append(qm.FieldCondition(key="user_id", match=qm.MatchValue(value=str(user_id))))
+        flt = qm.Filter(must=conditions) if conditions else None
         results = await cls.client().search(
             collection_name=settings.QDRANT_COLLECTION,
             query_vector=query_vector,

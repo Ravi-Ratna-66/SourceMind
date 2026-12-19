@@ -90,6 +90,16 @@ class Settings(BaseSettings):
     # RAGAS
     RAGAS_NUM_QUESTIONS: int = 10
 
+    # Auth. SECRET_KEY signs session JWTs; like the LLM provider keys above, it
+    # defaults to empty and core/auth.py raises clearly if it's used while unset
+    # -- generate one with `python -c "import secrets; print(secrets.token_hex(32))"`.
+    SECRET_KEY: str = ""
+    ACCESS_TOKEN_EXPIRE_DAYS: int = 7
+    COOKIE_NAME: str = "sourcemind_token"
+    # Browsers refuse a Secure cookie over plain HTTP, so local dev needs this off;
+    # the production .env must set it to true (served over HTTPS).
+    COOKIE_SECURE: bool = False
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.BACKEND_CORS_ORIGINS.split(",") if o.strip()]

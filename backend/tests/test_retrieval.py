@@ -27,7 +27,7 @@ def test_retrieve_fuses_variant_lists(monkeypatch):
         "hyde": [chunk("b"), chunk("a")],
     }
 
-    async def fake_search(q, source_id=None):
+    async def fake_search(q, source_id=None, user_id=None):
         return lists[q]
 
     async def fake_mq(q):
@@ -47,7 +47,7 @@ def test_retrieve_fuses_variant_lists(monkeypatch):
 
 
 def test_retrieve_records_failed_expansions(monkeypatch):
-    async def fake_search(q, source_id=None):
+    async def fake_search(q, source_id=None, user_id=None):
         return [chunk("a")]
 
     async def failed(q):
@@ -65,7 +65,7 @@ def test_retrieve_records_failed_expansions(monkeypatch):
 def test_retrieve_passes_source_filter(monkeypatch):
     seen = []
 
-    async def fake_search(q, source_id=None):
+    async def fake_search(q, source_id=None, user_id=None):
         seen.append(source_id)
         return []
 
@@ -75,7 +75,7 @@ def test_retrieve_passes_source_filter(monkeypatch):
 
 
 def test_retrieve_raises_if_main_query_search_fails(monkeypatch):
-    async def boom(q, source_id=None):
+    async def boom(q, source_id=None, user_id=None):
         raise RuntimeError("qdrant down")
 
     monkeypatch.setattr(rag_engine, "hybrid_search", boom)
@@ -93,10 +93,10 @@ def test_bm25_cache_rebuilds_only_when_corpus_changes(monkeypatch):
         {"chunk_id": "x3", "content": "stock market summary", "source_id": "s1"},
     ]
 
-    async def fp(source_id=None):
+    async def fp(source_id=None, user_id=None):
         return state["fp"]
 
-    async def corpus(source_id=None):
+    async def corpus(source_id=None, user_id=None):
         state["fetches"] += 1
         return rows
 

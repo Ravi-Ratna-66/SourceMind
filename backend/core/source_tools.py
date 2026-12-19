@@ -156,7 +156,7 @@ async def ask_sources(question: str, source_id: str | None = None) -> dict[str, 
                            "answer": "", "citations": [], "evidence": None,
                            "query_type": None, "warnings": [], "error": None}
     parts: list[str] = []
-    async for ev in route_and_stream(question, sid, []):
+    async for ev in route_and_stream(question, sid, chat_history=[]):
         t, v = ev.get("type"), ev.get("value")
         if t == "token":
             parts.append(v or "")

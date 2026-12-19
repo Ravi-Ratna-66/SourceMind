@@ -21,9 +21,10 @@ from db.postgres import fetch_bm25_corpus, fetch_bm25_fingerprint
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
-# key: source_id (or None for global) -> (fingerprint, rows, BM25Okapi | None)
-_CACHE: dict[UUID | None, tuple[tuple[int, int], list[dict[str, Any]], BM25Okapi | None]] = {}
-_LOCKS: dict[UUID | None, asyncio.Lock] = {}
+# key: (source_id, user_id) -> (fingerprint, rows, BM25Okapi | None)
+_CacheKey = tuple
+_CACHE: dict[_CacheKey, tuple[tuple[int, int], list[dict[str, Any]], BM25Okapi | None]] = {}
+_LOCKS: dict[_CacheKey, asyncio.Lock] = {}
 
 
 def tokenize(text: str) -> list[str]:
@@ -40,19 +41,20 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
-async def _get_index(source_id: UUID | None):
-    fp = await fetch_bm25_fingerprint(source_id)
-    cached = _CACHE.get(source_id)
+async def _get_index(source_id: UUID | None, user_id: UUID | None):
+    key = (source_id, user_id)
+    fp = await fetch_bm25_fingerprint(source_id, user_id)
+    cached = _CACHE.get(key)
     if cached and cached[0] == fp:
         return cached[1], cached[2]
-    lock = _LOCKS.setdefault(source_id, asyncio.Lock())
+    lock = _LOCKS.setdefault(key, asyncio.Lock())
     async with lock:
-        cached = _CACHE.get(source_id)
+        cached = _CACHE.get(key)
         if cached and cached[0] == fp:
             return cached[1], cached[2]
-        rows = await fetch_bm25_corpus(source_id)
+        rows = await fetch_bm25_corpus(source_id, user_id)
         index = await asyncio.to_thread(_build, rows)
-        _CACHE[source_id] = (fp, rows, index)
+        _CACHE[key] = (fp, rows, index)
         return rows, index
 
 
@@ -61,12 +63,16 @@ def _score(index: BM25Okapi, q_tokens: list[str], top_k: int) -> list[tuple[int,
     return sorted(enumerate(scores), key=lambda x: x[1], reverse=True)[:top_k]
 
 
-async def bm25_search(query: str, source_id: UUID | None = None, top_k: int = 10) -> list[dict[str, Any]]:
-    """Return [{chunk_id, score, content, source_id}] sorted by BM25 score desc."""
+async def bm25_search(
+    query: str, source_id: UUID | None = None, user_id: UUID | None = None, top_k: int = 10,
+) -> list[dict[str, Any]]:
+    """Return [{chunk_id, score, content, source_id}] sorted by BM25 score desc.
+    `user_id` scopes an otherwise-global (`source_id=None`) search to that
+    user's own sources; `None` (MCP / internal tooling) applies no owner filter."""
     q_tokens = tokenize(query)
     if not q_tokens:
         return []
-    rows, index = await _get_index(source_id)
+    rows, index = await _get_index(source_id, user_id)
     if index is None:
         return []
     top = await asyncio.to_thread(_score, index, q_tokens, top_k)

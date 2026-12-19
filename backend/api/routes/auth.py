@@ -1,0 +1,58 @@
+"""Registration, login, logout and session check. See core/auth.py for why the
+token is a cookie rather than an Authorization header."""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+
+from api.schemas import UserLogin, UserPublic, UserRegister
+from config import settings
+from core.auth import create_access_token, get_current_user, hash_password, verify_password
+from db.postgres import create_user, get_user_by_email, get_user_by_id
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+def _set_session_cookie(response: Response, user_id: UUID) -> None:
+    response.set_cookie(
+        key=settings.COOKIE_NAME,
+        value=create_access_token(user_id),
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite="lax",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+    )
+
+
+@router.post("/register", response_model=UserPublic, status_code=201)
+async def register(payload: UserRegister, response: Response):
+    if await get_user_by_email(payload.email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    user_id = await create_user(payload.email, hash_password(payload.password))
+    _set_session_cookie(response, user_id)
+    row = await get_user_by_id(user_id)
+    return UserPublic(**row)
+
+
+@router.post("/login", response_model=UserPublic)
+async def login(payload: UserLogin, response: Response):
+    row = await get_user_by_email(payload.email)
+    if not row or not verify_password(payload.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Incorrect email or password.")
+    _set_session_cookie(response, row["id"])
+    return UserPublic(**row)
+
+
+@router.post("/logout")
+async def logout(response: Response):
+    response.delete_cookie(settings.COOKIE_NAME)
+    return {"message": "Logged out."}
+
+
+@router.get("/me", response_model=UserPublic)
+async def me(user: UUID = Depends(get_current_user)):
+    row = await get_user_by_id(user)
+    if not row:
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+    return UserPublic(**row)

@@ -106,6 +106,7 @@ def mmr_rerank(
 async def hybrid_search(
     query: str,
     source_id: UUID | None = None,
+    user_id: UUID | None = None,
     fetch_k: int | None = None,
     final_k: int | None = None,
     lambda_mult: float | None = None,
@@ -114,6 +115,9 @@ async def hybrid_search(
     Run dense + BM25 → RRF → MMR.
     Returns final_k chunks. Each chunk is a dict with at least:
       { id, payload, content, rrf_score }
+
+    `user_id` scopes an otherwise-global (`source_id=None`) search to that
+    user's own sources; `None` (MCP / internal tooling) applies no owner filter.
     """
     fetch_k = fetch_k or settings.MMR_FETCH_K
     final_k = final_k or settings.MMR_FINAL_K
@@ -126,6 +130,7 @@ async def hybrid_search(
     dense_results = await QdrantStore.search(
         query_vector=query_vec,
         source_id=source_id,
+        user_id=user_id,
         top_k=settings.DENSE_TOP_K,
         with_vectors=True,
     )
@@ -133,7 +138,7 @@ async def hybrid_search(
         r["content"] = r["payload"].get("content", "")
 
     # Sparse (BM25) — these carry no Qdrant payload/vector yet.
-    sparse_results = await bm25_search(query, source_id=source_id, top_k=settings.BM25_TOP_K)
+    sparse_results = await bm25_search(query, source_id=source_id, user_id=user_id, top_k=settings.BM25_TOP_K)
     for r in sparse_results:
         r["id"] = r["chunk_id"]
         r.setdefault("payload", {})

@@ -190,7 +190,7 @@ def test_graph_reports_degraded_retrieval(monkeypatch):
     async def fake_classify(q):
         return "simple"
 
-    async def search(q, source_id=None):
+    async def search(q, source_id=None, user_id=None):
         return [doc_chunk("a", 1)]
 
     async def failed(q):

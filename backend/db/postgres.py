@@ -64,6 +64,26 @@ class Database:
             await conn.executemany(query, args)
 
 
+# -- Users ------------------------------------------------------------------
+
+async def create_user(email: str, password_hash: str) -> UUID:
+    row = await Database.fetchrow(
+        "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
+        email, password_hash,
+    )
+    return row["id"]
+
+
+async def get_user_by_email(email: str) -> Optional[dict[str, Any]]:
+    row = await Database.fetchrow("SELECT * FROM users WHERE email = $1", email)
+    return dict(row) if row else None
+
+
+async def get_user_by_id(user_id: UUID) -> Optional[dict[str, Any]]:
+    row = await Database.fetchrow("SELECT * FROM users WHERE id = $1", user_id)
+    return dict(row) if row else None
+
+
 # -- Convenience helpers ---------------------------------------------------
 
 async def create_source(
@@ -71,14 +91,15 @@ async def create_source(
     title: str,
     filename: str | None = None,
     youtube_url: str | None = None,
+    user_id: UUID | None = None,
 ) -> UUID:
     row = await Database.fetchrow(
         """
-        INSERT INTO sources (source_type, title, filename, youtube_url, status)
-        VALUES ($1, $2, $3, $4, 'processing')
+        INSERT INTO sources (source_type, title, filename, youtube_url, status, user_id)
+        VALUES ($1, $2, $3, $4, 'processing', $5)
         RETURNING id
         """,
-        source_type, title, filename, youtube_url,
+        source_type, title, filename, youtube_url, user_id,
     )
     return row["id"]
 
@@ -119,15 +140,25 @@ async def fail_interrupted_sources() -> int:
         return 0
 
 
-async def get_source(source_id: UUID) -> Optional[dict[str, Any]]:
-    row = await Database.fetchrow("SELECT * FROM sources WHERE id = $1", source_id)
+async def get_source(source_id: UUID, user_id: UUID | None = None) -> Optional[dict[str, Any]]:
+    """`user_id=None` (MCP / internal tooling) looks up any source; a real
+    user_id scopes the lookup to that owner, returning None (a 404 to the
+    caller) rather than leaking whether another user's source exists."""
+    if user_id is None:
+        row = await Database.fetchrow("SELECT * FROM sources WHERE id = $1", source_id)
+    else:
+        row = await Database.fetchrow(
+            "SELECT * FROM sources WHERE id = $1 AND user_id = $2", source_id, user_id,
+        )
     return dict(row) if row else None
 
 
-async def list_sources() -> list[dict[str, Any]]:
+async def list_sources(user_id: UUID | None = None) -> list[dict[str, Any]]:
     import math
+    where = "" if user_id is None else "WHERE s.user_id = $1"
+    args = () if user_id is None else (user_id,)
     rows = await Database.fetch(
-        """
+        f"""
         SELECT s.*, e.overall_score AS eval_score
         FROM sources s
         -- latest evaluation only: re-running an eval adds a row, and a plain join
@@ -136,8 +167,10 @@ async def list_sources() -> list[dict[str, Any]]:
             SELECT overall_score FROM eval_results
             WHERE source_id = s.id ORDER BY created_at DESC LIMIT 1
         ) e ON TRUE
+        {where}
         ORDER BY s.created_at DESC
-        """
+        """,
+        *args,
     )
     result = []
     for r in rows:
@@ -149,9 +182,16 @@ async def list_sources() -> list[dict[str, Any]]:
     return result
 
 
-async def delete_source(source_id: UUID) -> None:
-    """Cascade deletes parent_chunks, bm25_index, eval_results, chat_history."""
-    await Database.execute("DELETE FROM sources WHERE id = $1", source_id)
+async def delete_source(source_id: UUID, user_id: UUID | None = None) -> None:
+    """Cascade deletes parent_chunks, bm25_index, eval_results, chat_history.
+    `user_id=None` (MCP / internal tooling) deletes unconditionally; a real
+    user_id restricts the delete to that owner's own row."""
+    if user_id is None:
+        await Database.execute("DELETE FROM sources WHERE id = $1", source_id)
+    else:
+        await Database.execute(
+            "DELETE FROM sources WHERE id = $1 AND user_id = $2", source_id, user_id,
+        )
 
 
 async def insert_parent_chunks(source_id: UUID, parents: list[dict[str, Any]]) -> dict[int, UUID]:
@@ -199,26 +239,44 @@ async def insert_bm25_rows(source_id: UUID, rows: list[dict[str, Any]]) -> None:
     )
 
 
-async def fetch_bm25_corpus(source_id: UUID | None = None) -> list[dict[str, Any]]:
-    """Pull BM25 corpus. If source_id is None, returns global corpus."""
-    if source_id is None:
-        rows = await Database.fetch("SELECT chunk_id, content, source_id FROM bm25_index")
-    else:
-        rows = await Database.fetch(
-            "SELECT chunk_id, content, source_id FROM bm25_index WHERE source_id = $1",
-            source_id,
-        )
+def _bm25_scope(source_id: UUID | None, user_id: UUID | None) -> tuple[str, tuple]:
+    """Shared WHERE-clause builder for the BM25 corpus/fingerprint queries.
+    bm25_index has no user_id column (every row is only ever looked up
+    through its source), so scoping by owner joins against sources."""
+    if source_id is not None and user_id is not None:
+        return "JOIN sources s ON s.id = b.source_id WHERE b.source_id = $1 AND s.user_id = $2", (source_id, user_id)
+    if source_id is not None:
+        return "WHERE b.source_id = $1", (source_id,)
+    if user_id is not None:
+        return "JOIN sources s ON s.id = b.source_id WHERE s.user_id = $1", (user_id,)
+    return "", ()
+
+
+async def fetch_bm25_corpus(
+    source_id: UUID | None = None, user_id: UUID | None = None,
+) -> list[dict[str, Any]]:
+    """Pull the BM25 corpus. `user_id=None` (MCP / internal tooling, or when
+    `source_id` already pins a single owned source) applies no owner filter;
+    a real user_id scopes an otherwise-global (`source_id=None`) search to
+    that user's own sources."""
+    clause, args = _bm25_scope(source_id, user_id)
+    rows = await Database.fetch(
+        f"SELECT b.chunk_id, b.content, b.source_id FROM bm25_index b {clause}", *args,
+    )
     return [dict(r) for r in rows]
 
 
-async def fetch_bm25_fingerprint(source_id: UUID | None = None) -> tuple[int, int]:
+async def fetch_bm25_fingerprint(
+    source_id: UUID | None = None, user_id: UUID | None = None,
+) -> tuple[int, int]:
     """Cheap (count, checksum) of the BM25 corpus, used to detect a stale cached index.
     Changes whenever rows are added or removed (ingest / delete), in any process."""
-    sql = "SELECT count(*) AS n, coalesce(sum(hashtext(chunk_id)::bigint), 0) AS h FROM bm25_index"
-    if source_id is None:
-        row = await Database.fetchrow(sql)
-    else:
-        row = await Database.fetchrow(sql + " WHERE source_id = $1", source_id)
+    clause, args = _bm25_scope(source_id, user_id)
+    row = await Database.fetchrow(
+        "SELECT count(*) AS n, coalesce(sum(hashtext(b.chunk_id)::bigint), 0) AS h "
+        f"FROM bm25_index b {clause}",
+        *args,
+    )
     return int(row["n"]), int(row["h"])
 
 

@@ -4,7 +4,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes import ingest
+from core.auth import get_current_user
 from utils.url_safety import UnsafeURLError, safe_upload_name, validate_video_url
+
+FAKE_USER_ID = "00000000-0000-0000-0000-0000000000f1"
 
 
 @pytest.mark.parametrize("url", [
@@ -60,6 +63,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(ingest.settings, "UPLOAD_DIR", str(tmp_path))
     app = FastAPI()
     app.include_router(ingest.router)
+    app.dependency_overrides[get_current_user] = lambda: FAKE_USER_ID
     c = TestClient(app)
     c.created, c.scheduled, c.dir = created, scheduled, tmp_path
     return c

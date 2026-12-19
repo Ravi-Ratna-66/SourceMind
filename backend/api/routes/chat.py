@@ -5,10 +5,11 @@ import json
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from core.agent_router import route_and_stream
+from core.auth import get_current_user
 from db.postgres import get_source, insert_chat_message
 from utils.streaming import SSE_HEADERS, event_stream
 
@@ -20,8 +21,9 @@ async def chat_stream(
     source_id: UUID = Query(..., description="UUID of the source to chat with"),
     question: str = Query(..., min_length=1),
     history: Optional[str] = Query(None, description="JSON array of {role, content}"),
+    user: UUID = Depends(get_current_user),
 ):
-    src = await get_source(source_id)
+    src = await get_source(source_id, user_id=user)
     if not src:
         raise HTTPException(status_code=404, detail="Source not found.")
     if src["status"] != "ready":
@@ -49,7 +51,7 @@ async def chat_stream(
     answer_buffer: list[str] = []
 
     async def event_generator():
-        async for ev in route_and_stream(question, source_id, parsed_history):
+        async for ev in route_and_stream(question, source_id, user_id=user, chat_history=parsed_history):
             if ev.get("type") == "token":
                 answer_buffer.append(ev.get("value", ""))
             yield ev

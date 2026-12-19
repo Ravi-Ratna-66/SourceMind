@@ -103,6 +103,7 @@ async def _transcribe_and_index(
     wav_path: str,
     duration: int,
     fallback_title: str,
+    user_id: UUID | None = None,
 ) -> None:
     """Shared tail of both ingest paths: transcribe → chunk → embed → upsert →
     BM25 → mark ready. Assumes `wav_path` is a ready-to-transcribe WAV."""
@@ -128,6 +129,7 @@ async def _transcribe_and_index(
     payloads = [
         {
             "source_id": str(source_id),
+            "user_id": str(user_id) if user_id else None,
             "source_type": "video",
             "source_title": title,
             "content": c.content,
@@ -153,7 +155,7 @@ async def _transcribe_and_index(
     )
 
 
-async def ingest_video(source_id: UUID, video_url: str) -> None:
+async def ingest_video(source_id: UUID, video_url: str, user_id: UUID | None = None) -> None:
     """Ingest from a URL (YouTube or public Google Drive) via yt-dlp."""
     wav_path: str | None = None
     try:
@@ -164,6 +166,7 @@ async def ingest_video(source_id: UUID, video_url: str) -> None:
             wav_path,
             meta.get("duration", 0),
             meta.get("title") or "Untitled video",
+            user_id,
         )
     except Exception as e:
         print(f"[ingest_video] FAILED for source_id={source_id}: {e}")
@@ -172,7 +175,9 @@ async def ingest_video(source_id: UUID, video_url: str) -> None:
         _cleanup(wav_path)
 
 
-async def ingest_video_file(source_id: UUID, video_path: str, filename: str) -> None:
+async def ingest_video_file(
+    source_id: UUID, video_path: str, filename: str, user_id: UUID | None = None,
+) -> None:
     """Ingest from an uploaded video file: ffmpeg-extract audio, then index."""
     wav_path: str | None = None
     try:
@@ -182,6 +187,7 @@ async def ingest_video_file(source_id: UUID, video_path: str, filename: str) -> 
             wav_path,
             meta.get("duration", 0),
             Path(filename).stem or "Untitled video",
+            user_id,
         )
     except Exception as e:
         print(f"[ingest_video_file] FAILED for source_id={source_id}: {e}")

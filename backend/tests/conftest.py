@@ -19,6 +19,7 @@ _TMP = tempfile.mkdtemp(prefix="sourcemind-tests-")
 os.chdir(_TMP)
 for k in ("GROQ_API_KEY", "DEEPSEEK_API_KEY", "MISTRAL_API_KEY", "CLOUDFLARE_API_TOKEN"):
     os.environ[k] = "test-not-a-real-key"
+os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("LLM_PROVIDER", "groq")
 
 

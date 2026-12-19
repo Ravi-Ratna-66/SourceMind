@@ -102,7 +102,9 @@ def extract_pdf_pages(pdf_path: str) -> list[dict]:
     return pages
 
 
-async def ingest_document(source_id: UUID, pdf_path: str, original_filename: str) -> None:
+async def ingest_document(
+    source_id: UUID, pdf_path: str, original_filename: str, user_id: UUID | None = None,
+) -> None:
     """
     Full async pipeline. Updates the source row to 'ready' on success,
     'failed' with an error message on exception.
@@ -146,6 +148,7 @@ async def ingest_document(source_id: UUID, pdf_path: str, original_filename: str
         payloads = [
             {
                 "source_id": str(source_id),
+                "user_id": str(user_id) if user_id else None,
                 "source_type": "document",
                 "source_title": title,
                 "content": c.content,

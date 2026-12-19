@@ -3,9 +3,20 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- Sources: every ingested document/video
+-- Users: account owning a private set of sources
+CREATE TABLE IF NOT EXISTS users (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email         TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Sources: every ingested document/video. user_id is nullable so ownerless
+-- (e.g. pre-auth or internal/MCP-created) sources stay valid; they're simply
+-- invisible to every normal user, since "user_id = $1" never matches NULL.
 CREATE TABLE IF NOT EXISTS sources (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id       UUID REFERENCES users(id) ON DELETE CASCADE,
     source_type   VARCHAR(10) NOT NULL CHECK (source_type IN ('document', 'video')),
     title         TEXT NOT NULL,
     filename      TEXT,
@@ -18,6 +29,7 @@ CREATE TABLE IF NOT EXISTS sources (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sources_status ON sources(status);
+CREATE INDEX IF NOT EXISTS idx_sources_user ON sources(user_id);
 
 -- Parent chunks: large context for document RAG
 CREATE TABLE IF NOT EXISTS parent_chunks (

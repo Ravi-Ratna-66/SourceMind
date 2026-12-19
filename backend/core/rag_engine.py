@@ -90,6 +90,7 @@ async def generate_hyde(question: str) -> str | None:
 async def retrieve(
     question: str,
     source_id: UUID | None = None,
+    user_id: UUID | None = None,
     use_multi_query: bool = True,
     use_hyde: bool = True,
     diagnostics: dict[str, Any] | None = None,
@@ -101,7 +102,8 @@ async def retrieve(
 
     If `diagnostics` is given, failed expansion steps are recorded in
     diagnostics["degraded"] so callers can surface them instead of silently
-    answering with a weaker pipeline.
+    answering with a weaker pipeline. `user_id` scopes an otherwise-global
+    (`source_id=None`) search to that user's own sources.
     """
     queries = [question]
     degraded: list[str] = []
@@ -122,7 +124,7 @@ async def retrieve(
                 queries.append(r)
 
     all_results = await asyncio.gather(
-        *(hybrid_search(q, source_id=source_id) for q in queries), return_exceptions=True
+        *(hybrid_search(q, source_id=source_id, user_id=user_id) for q in queries), return_exceptions=True
     )
     ranked_lists = []
     for q, res in zip(queries, all_results):

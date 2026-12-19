@@ -5,7 +5,25 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
+
+
+# -- Auth ---------------------------------------------------------------------
+
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=200)
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserPublic(BaseModel):
+    id: UUID
+    email: EmailStr
+    created_at: datetime
 
 
 # -- Ingestion --------------------------------------------------------------

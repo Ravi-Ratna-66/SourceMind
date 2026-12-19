@@ -79,7 +79,9 @@ async def _retrieve(state: "QueryState", query: str) -> list[dict[str, Any]]:
     """
     async def _search(q: str) -> list[dict[str, Any]]:
         diag: dict[str, Any] = {}
-        chunks = await retrieve(q, source_id=state.get("source_id"), diagnostics=diag)
+        chunks = await retrieve(
+            q, source_id=state.get("source_id"), user_id=state.get("user_id"), diagnostics=diag,
+        )
         if diag.get("degraded"):
             await state["emit"]({"type": "warning",
                                  "value": {"degraded": sorted(set(diag["degraded"]))}})
@@ -106,6 +108,7 @@ EmitFn = Callable[[dict], Awaitable[None]]
 class QueryState(TypedDict, total=False):
     question: str
     source_id: Optional[UUID]
+    user_id: Optional[UUID]
     chat_history: list[dict[str, str]]
     emit: EmitFn            # SSE writer threaded through state
     query_type: str         # set by the classify node; drives routing
@@ -344,12 +347,14 @@ GRAPH = _build_graph()
 async def route_and_stream(
     question: str,
     source_id: UUID | None,
+    user_id: UUID | None = None,
     chat_history: list[dict[str, str]] | None = None,
 ) -> AsyncIterator[dict]:
     """
     Run the compiled LangGraph and yield SSE event dicts as nodes produce them.
     Nodes push events into a queue via `emit`; we drain it until the graph run
-    completes.
+    completes. `user_id` scopes an otherwise-global (`source_id=None`) search
+    to that user's own sources.
     """
     queue: asyncio.Queue = asyncio.Queue()
     _SENTINEL = object()
@@ -360,6 +365,7 @@ async def route_and_stream(
     state: QueryState = {
         "question": question,
         "source_id": source_id,
+        "user_id": user_id,
         "chat_history": chat_history or [],
         "emit": emit,
     }
