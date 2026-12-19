@@ -126,13 +126,64 @@ async def update_source_status(
     )
 
 
-async def fail_interrupted_sources() -> int:
-    """Background ingestion runs in-process, so a restart kills any job in flight and
-    its source would show 'processing' forever. Called on startup: mark them failed."""
+async def enqueue_ingest_job(
+    source_id: UUID, user_id: UUID | None, job_type: str, payload: dict[str, Any],
+) -> UUID:
+    row = await Database.fetchrow(
+        """
+        INSERT INTO ingest_jobs (source_id, user_id, job_type, payload)
+        VALUES ($1, $2, $3, $4::jsonb)
+        RETURNING id
+        """,
+        source_id, user_id, job_type, json.dumps(payload),
+    )
+    return row["id"]
+
+
+async def claim_next_ingest_job() -> Optional[dict[str, Any]]:
+    """Atomically pick the oldest pending job and mark it 'running', skipping
+    rows any other worker already has locked. Safe to call concurrently."""
+    row = await Database.fetchrow(
+        """
+        UPDATE ingest_jobs
+        SET status = 'running', attempts = attempts + 1, updated_at = NOW()
+        WHERE id = (
+            SELECT id FROM ingest_jobs
+            WHERE status = 'pending'
+            ORDER BY created_at
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+        )
+        RETURNING *
+        """
+    )
+    if not row:
+        return None
+    d = dict(row)
+    if isinstance(d.get("payload"), str):
+        d["payload"] = json.loads(d["payload"])
+    return d
+
+
+async def complete_ingest_job(job_id: UUID) -> None:
+    await Database.execute(
+        "UPDATE ingest_jobs SET status = 'done', updated_at = NOW() WHERE id = $1", job_id,
+    )
+
+
+async def fail_ingest_job(job_id: UUID, error: str) -> None:
+    await Database.execute(
+        "UPDATE ingest_jobs SET status = 'failed', error = $2, updated_at = NOW() WHERE id = $1",
+        job_id, error,
+    )
+
+
+async def requeue_stuck_ingest_jobs() -> int:
+    """Called on startup: a single in-process worker means any job still
+    'running' can only mean the previous process crashed mid-job. Put it back
+    in the queue instead of failing it, so the same upload resumes on its own."""
     res = await Database.execute(
-        "UPDATE sources SET status = 'failed', "
-        "error_message = 'Interrupted by a server restart; please re-upload.' "
-        "WHERE status = 'processing'"
+        "UPDATE ingest_jobs SET status = 'pending', updated_at = NOW() WHERE status = 'running'"
     )
     try:
         return int(res.split()[-1])

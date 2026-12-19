@@ -70,6 +70,25 @@ CREATE TABLE IF NOT EXISTS eval_results (
 
 CREATE INDEX IF NOT EXISTS idx_eval_source ON eval_results(source_id);
 
+-- Ingestion jobs: a durable queue so an in-flight ingestion survives a server
+-- restart. Claimed with `FOR UPDATE SKIP LOCKED` (see core/job_queue.py) --
+-- one worker only, so a row stuck in 'running' always means a crashed
+-- previous process, and is requeued rather than failed on the next startup.
+CREATE TABLE IF NOT EXISTS ingest_jobs (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_id   UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    user_id     UUID REFERENCES users(id) ON DELETE CASCADE,
+    job_type    VARCHAR(20) NOT NULL CHECK (job_type IN ('document', 'video', 'video_file')),
+    payload     JSONB NOT NULL,
+    status      VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'done', 'failed')),
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    created_at  TIMESTAMPTZ DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ingest_jobs_status ON ingest_jobs(status);
+
 -- Chat history: per-source conversation memory
 CREATE TABLE IF NOT EXISTS chat_history (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

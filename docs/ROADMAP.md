@@ -227,9 +227,11 @@ Results are reported per metric (retrieval, answer, citation, abstention, cost).
 
 ## Phase 9: Optional extras
 
-Hosted demo (free tiers, read-only), a Postgres job queue (`FOR UPDATE SKIP LOCKED`), PDF table extraction as an ablation arm, and an Ollama local-model fallback with a Groq-vs-local comparison.
+Hosted demo (free tiers, read-only), PDF table extraction as an ablation arm, and an Ollama local-model fallback with a Groq-vs-local comparison.
 
 Done: per-user/per-IP rate limiting on chat, ingest, evaluate and auth (`backend/core/ratelimit.py`) — in-memory, per-process; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
+
+Done: a Postgres ingestion job queue (`FOR UPDATE SKIP LOCKED`, `backend/core/job_queue.py`, table `ingest_jobs`). Replaces FastAPI `BackgroundTasks`: a server restart requeues any job still in flight instead of failing it and asking the user to re-upload. At-least-once (one harmless re-run possible on a crash right after a job finishes), one worker per process (not yet a separate worker process or horizontally scaled).
 
 ---
 

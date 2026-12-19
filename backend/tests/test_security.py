@@ -55,12 +55,12 @@ def client(monkeypatch, tmp_path):
         created.append(kw)
         return "00000000-0000-0000-0000-000000000001"
 
-    async def noop(*a, **kw):
-        scheduled.append(a)
+    async def fake_enqueue(source_id, user_id, job_type, payload):
+        scheduled.append((source_id, user_id, job_type, payload))
+        return "00000000-0000-0000-0000-000000000002"
 
     monkeypatch.setattr(ingest, "create_source", fake_create_source)
-    monkeypatch.setattr(ingest, "_ingest_doc_and_eval", noop)
-    monkeypatch.setattr(ingest, "_ingest_video_and_eval", noop)
+    monkeypatch.setattr(ingest, "enqueue", fake_enqueue)
     monkeypatch.setattr(ingest.settings, "UPLOAD_DIR", str(tmp_path))
     ratelimit.clear()
     app = FastAPI()

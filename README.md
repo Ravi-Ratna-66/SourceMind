@@ -329,7 +329,7 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 - **MCP (`mcp_server.py`) has no per-user auth.** It's a local stdio tool with unrestricted access to every source, by design — not yet part of the authenticated web app surface.
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
-- **Ingestion jobs run in-process.** A restart marks in-flight jobs as failed (re-upload them); there is no durable job queue yet.
+- **Ingestion runs through a durable Postgres-backed queue** (`ingest_jobs`, `backend/core/job_queue.py`), not a FastAPI `BackgroundTask`. A restart requeues any job still in flight instead of failing it. It's at-least-once: a crash between finishing a job and marking it `done` causes one harmless re-run on restart. One asyncio worker per process, not yet a separate worker process or horizontally scaled.
 - **Rate limiting is in-memory and per-process.** `core/ratelimit.py` caps chat/ingest/evaluate per user and auth per IP, but counters reset on restart and aren't shared across workers — fine for the single-process deployment this runs as today; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
 - **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.
 
@@ -360,9 +360,9 @@ open internet:
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth · a production (non-dev) Docker Compose file.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth · a production (non-dev) Docker Compose file · a durable ingestion job queue.
 
-Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · an ingestion job queue · a measured tool-calling agent compared against the fixed pipeline.
+Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · a measured tool-calling agent compared against the fixed pipeline.
 
 ---
 

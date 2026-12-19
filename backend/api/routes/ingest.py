@@ -6,16 +6,14 @@ from pathlib import Path
 
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from api.schemas import IngestResponse, VideoIngestRequest
 from config import settings
 from core.auth import get_current_user
-from core.document_pipeline import ingest_document
-from core.evaluator import evaluate_source
+from core.job_queue import enqueue
 from core.ratelimit import rate_limit
-from core.video_pipeline import ingest_video, ingest_video_file
-from db.postgres import create_source, get_source
+from db.postgres import create_source
 from utils.url_safety import UnsafeURLError, safe_upload_name, validate_video_url
 
 router = APIRouter(
@@ -58,33 +56,6 @@ async def _save_upload(file: UploadFile, allowed_ext: set[str], max_mb: int,
     return path
 
 
-async def _ingest_doc_and_eval(source_id, pdf_path, filename, user_id):
-    """Run ingestion, then trigger RAGAS eval if ingestion succeeded."""
-    await ingest_document(source_id, pdf_path, filename, user_id)
-    # Eval runs sequentially after ingestion. Failures are swallowed inside
-    # evaluate_source, and score_with_ragas offloads the heavy work to a thread.
-    if await _source_is_ready(source_id):
-        await evaluate_source(source_id)
-
-
-async def _ingest_video_and_eval(source_id, url, user_id):
-    await ingest_video(source_id, url, user_id)
-    if await _source_is_ready(source_id):
-        await evaluate_source(source_id)
-
-
-async def _ingest_video_file_and_eval(source_id, video_path, filename, user_id):
-    await ingest_video_file(source_id, video_path, filename, user_id)
-    if await _source_is_ready(source_id):
-        await evaluate_source(source_id)
-
-
-async def _source_is_ready(source_id) -> bool:
-    """Only evaluate sources that finished ingesting (skip 'failed')."""
-    src = await get_source(source_id)
-    return bool(src and src.get("status") == "ready")
-
-
 def _display_name(filename: str | None) -> str:
     """The user's file name, for display only (never used in a filesystem path)."""
     return os.path.basename((filename or "").replace("\\", "/"))[:200] or "upload"
@@ -92,14 +63,13 @@ def _display_name(filename: str | None) -> str:
 
 @router.post("/document", response_model=IngestResponse, status_code=202)
 async def ingest_pdf(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     user: UUID = Depends(get_current_user),
 ):
     pdf_path = await _save_upload(file, {".pdf"}, settings.MAX_PDF_SIZE_MB, magic=b"%PDF-")
     name = _display_name(file.filename)
     source_id = await create_source(source_type="document", title=name, filename=name, user_id=user)
-    background_tasks.add_task(_ingest_doc_and_eval, source_id, pdf_path, name, user)
+    await enqueue(source_id, user, "document", {"pdf_path": pdf_path, "filename": name})
     return IngestResponse(source_id=source_id, status="processing",
                           message="Document ingestion started.")
 
@@ -107,7 +77,6 @@ async def ingest_pdf(
 @router.post("/video", response_model=IngestResponse, status_code=202)
 async def ingest_youtube(
     payload: VideoIngestRequest,
-    background_tasks: BackgroundTasks,
     user: UUID = Depends(get_current_user),
 ):
     try:
@@ -116,20 +85,19 @@ async def ingest_youtube(
         raise HTTPException(status_code=400, detail=str(e))
     source_id = await create_source(source_type="video", title="Pending - fetching title",
                                     youtube_url=url, user_id=user)
-    background_tasks.add_task(_ingest_video_and_eval, source_id, url, user)
+    await enqueue(source_id, user, "video", {"url": url})
     return IngestResponse(source_id=source_id, status="processing",
                           message="Video ingestion started.")
 
 
 @router.post("/video-file", response_model=IngestResponse, status_code=202)
 async def ingest_video_upload(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     user: UUID = Depends(get_current_user),
 ):
     video_path = await _save_upload(file, ALLOWED_VIDEO_EXT, settings.MAX_VIDEO_SIZE_MB)
     name = _display_name(file.filename)
     source_id = await create_source(source_type="video", title=name, filename=name, user_id=user)
-    background_tasks.add_task(_ingest_video_file_and_eval, source_id, video_path, name, user)
+    await enqueue(source_id, user, "video_file", {"video_path": video_path, "filename": name})
     return IngestResponse(source_id=source_id, status="processing",
                           message="Video ingestion started.")

@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.routes import auth, chat, evaluate, global_chat, ingest, sources
 from config import settings
-from db.postgres import Database, fail_interrupted_sources
+from core import job_queue
+from db.postgres import Database, requeue_stuck_ingest_jobs
 from db.qdrant import QdrantStore
 
 
@@ -17,15 +18,17 @@ async def lifespan(app: FastAPI):
     # Startup
     print("[lifespan] connecting to Postgres...")
     await Database.connect()
-    stale = await fail_interrupted_sources()
-    if stale:
-        print(f"[lifespan] marked {stale} interrupted ingestion job(s) as failed")
+    requeued = await requeue_stuck_ingest_jobs()
+    if requeued:
+        print(f"[lifespan] requeued {requeued} ingestion job(s) interrupted by the last restart")
     print("[lifespan] connecting to Qdrant...")
     await QdrantStore.connect()
+    job_queue.start_worker()
     print("[lifespan] ready.")
     yield
     # Shutdown
     print("[lifespan] shutting down...")
+    await job_queue.stop_worker()
     await Database.disconnect()
     await QdrantStore.disconnect()
 
