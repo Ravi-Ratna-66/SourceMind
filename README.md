@@ -320,13 +320,13 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
 - **Ingestion jobs run in-process.** A restart marks in-flight jobs as failed (re-upload them); there is no job queue.
-- **Backend tests aren't in CI yet.** They need the full ML stack (torch) plus Postgres and Qdrant. CI runs lint, the eval unit tests, dataset validation and the frontend build.
+- **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI.
 
-Next: run the full benchmark (as-shipped vs 2.0) · cross-encoder reranker ablation · multi-user auth · backend tests in CI · a measured tool-calling agent compared against the fixed pipeline.
+Next: run the full benchmark (as-shipped vs 2.0) · cross-encoder reranker ablation · multi-user auth · an eval smoke gate in CI · a measured tool-calling agent compared against the fixed pipeline.
 
 ---
 

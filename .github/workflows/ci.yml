@@ -43,6 +43,44 @@ jobs:
       - name: Unit tests
         run: python -m pytest eval/tests -q
 
+  backend:
+    name: Backend tests (fake LLM, real Postgres + Qdrant)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sourcemind
+          POSTGRES_PASSWORD: sourcemind_secret
+          POSTGRES_DB: sourcemind
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sourcemind"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend deps
+        run: |
+          python -m pip install --upgrade pip
+          # CPU-only torch wheel first -- the default PyPI wheel pulls CUDA
+          # libs (~2GB) that CI never uses (EMBEDDING_DEVICE defaults to cpu).
+          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r backend/requirements.txt
+          pip install -r requirements-dev.txt
+      - name: Unit + integration tests
+        working-directory: backend
+        run: python -m pytest tests -q
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

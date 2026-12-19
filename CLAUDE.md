@@ -40,7 +40,7 @@ npm run build      # production build
 ## Tests / lint / evaluation
 
 - **Unit tests + lint:** `python -m pytest eval/tests -q` and `python -m ruff check eval backend` (dev tools: `python -m pip install -r requirements-dev.txt` into the backend venv). CI (`.github/workflows/ci.yml`) runs these, validates every `eval/datasets/*.jsonl`, checks the frozen test-set hash, and builds the frontend.
-- **Backend tests:** `cd backend && python -m pytest tests -q` (63 tests; fake LLM, no API calls). The isolation/MCP tests ingest two tiny PDFs into a throwaway `sourcemind_test` Postgres DB + Qdrant collection and skip if Docker isn't running. Not in CI yet (needs torch + DBs).
+- **Backend tests:** `cd backend && python -m pytest tests -q` (65 tests; fake LLM, no API calls). The isolation/MCP tests ingest two tiny PDFs into a throwaway `sourcemind_test` Postgres DB + Qdrant collection and skip if Docker isn't running — locally. In CI (`.github/workflows/ci.yml`, `backend` job) they run for real against `postgres`/`qdrant` service containers on their default ports, so nothing is skipped there; torch is installed from the CPU-only wheel index first to keep the job fast.
 - **MCP server:** `backend/mcp_server.py` (stdio; tools in `core/source_tools.py`). `python mcp_demo_client.py "question"` runs it end to end. Keep `mcp==1.12.4` + `starlette==0.38.6`: mcp 2.x pulls starlette 1.x and breaks FastAPI 0.115. No `from __future__ import annotations` in `mcp_server.py` (FastMCP reads real annotation classes). Never print to stdout in code the MCP server calls without the stdout guard in `run_stdio()`.
 - **Benchmark** (`eval/`, design in `docs/EVALUATION.md`): run everything from the repo root with the backend venv's python:
   ```bash
