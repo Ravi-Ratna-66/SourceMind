@@ -227,7 +227,7 @@ Results are reported per metric (retrieval, answer, citation, abstention, cost).
 
 ## Phase 9: Optional extras
 
-Hosted demo (free tiers, read-only), a Postgres job queue (`FOR UPDATE SKIP LOCKED`), PDF table extraction as an ablation arm, and an Ollama local-model fallback with a Groq-vs-local comparison.
+Hosted demo (free tiers, read-only), a Postgres job queue (`FOR UPDATE SKIP LOCKED`), PDF table extraction as an ablation arm, an Ollama local-model fallback with a Groq-vs-local comparison, and per-user rate limiting on chat/ingest (needed before a public deployment can't have one account exhaust the shared LLM provider quota).
 
 ---
 

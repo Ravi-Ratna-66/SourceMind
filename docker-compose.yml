@@ -1,20 +1,28 @@
 version: "3.9"
 
+# Local development. Reads ./.env (same directory as this file) for the
+# variables below -- copy .env.example to .env first and pick your own
+# POSTGRES_PASSWORD and SECRET_KEY; don't deploy this file's defaults anywhere
+# reachable from the internet. See README.md "Before you deploy anywhere
+# public" for the full checklist (a hardened docker-compose.prod.yml, which
+# doesn't publish the postgres/qdrant ports at all, is tracked separately in
+# docs/ROADMAP.md Phase 8).
+
 services:
 
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: sourcemind
-      POSTGRES_PASSWORD: sourcemind_secret
-      POSTGRES_DB: sourcemind
+      POSTGRES_USER: ${POSTGRES_USER:-sourcemind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example first)}
+      POSTGRES_DB: ${POSTGRES_DB:-sourcemind}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sourcemind"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sourcemind}"]
       interval: 5s
       timeout: 5s
       retries: 10

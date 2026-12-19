@@ -6,7 +6,7 @@
 
 A multi-modal **RAG** platform: ingest PDFs or videos (YouTube, Google Drive, or a file upload — video is handled via transcription), then interrogate them in natural language over real-time streamed answers with page/segment citations.
 
-> **SourceMind 2.0** (branch `sourcemind-2.0`) adds **validated citations** (only passages the answer actually cites are shown; invented citation numbers are dropped), an **insufficient-evidence answer** ("I could not find this in the provided sources"), retrieval and security fixes, a choice of **LLM provider** (Groq / DeepSeek / Cloudflare, never switched silently), an **MCP server**, 63 backend tests, and an evaluation harness. See [Current limitations](#current-limitations) for what is *not* done. The pre-2.0 code is tagged `v1-as-shipped`.
+> **SourceMind 2.0** (branch `sourcemind-2.0`) adds **validated citations** (only passages the answer actually cites are shown; invented citation numbers are dropped), an **insufficient-evidence answer** ("I could not find this in the provided sources"), retrieval and security fixes, multi-user auth with per-user isolation, a choice of **LLM provider** (Groq / DeepSeek / Cloudflare, never switched silently), an **MCP server**, 81 backend tests, and an evaluation harness. See [Current limitations](#current-limitations) for what is *not* done.
 
 <br>
 
@@ -315,18 +315,42 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 
 ## Current limitations
 
-- **No full benchmark result yet.** The harness, corpus and a 43-question pilot set exist in [`eval/`](eval/), but the full as-shipped vs 2.0 comparison has not been run, so this README claims no accuracy numbers. The per-source RAGAS scores are a synthetic self-check, not a benchmark.
-- **Single-user, local only.** There is no authentication; run it on your own machine, not on a public server. "Isolation" means per-source filtering, which is tested.
+- **No full benchmark result yet.** The as-shipped baseline this was meant to compare against no longer exists in this repo's history (its `v1-as-shipped` tag was lost), so the only measurement is the current 2.0 pipeline alone (`eval/results/v2_crag_groq/`) against a 43-question pilot set — this README claims no accuracy numbers against a baseline. The per-source RAGAS scores are a synthetic self-check, not a benchmark.
+- **The Docker Compose setup here is for local development**, not a hardened production deployment: `--reload`, mounted source, and the Vite dev server, all meant for localhost. See "Before you deploy anywhere public" below before putting this on the internet.
+- **MCP (`mcp_server.py`) has no per-user auth.** It's a local stdio tool with unrestricted access to every source, by design — not yet part of the authenticated web app surface.
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
-- **Ingestion jobs run in-process.** A restart marks in-flight jobs as failed (re-upload them); there is no job queue.
+- **Ingestion jobs run in-process, with no per-user rate limit.** A restart marks in-flight jobs as failed (re-upload them); there is no job queue, and nothing yet stops one user from running up the whole deployment's LLM/embedding load.
 - **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.
+
+## Before you deploy anywhere public
+
+This started as a local, single-user project; multi-user auth (below) closed the
+biggest gap, but a few things still need attention before putting it on the
+open internet:
+
+1. **Generate real secrets.** `POSTGRES_PASSWORD` and `SECRET_KEY` in `.env` /
+   `backend/.env` default to placeholders in `.env.example` — `docker-compose.yml`
+   now refuses to start without `POSTGRES_PASSWORD` set, but still pick your own
+   value, and generate `SECRET_KEY` with
+   `python -c "import secrets; print(secrets.token_hex(32))"`.
+2. **Never publish the Postgres (`5432`) or Qdrant (`6333`) ports** to anything
+   but the Docker network — `docker-compose.yml`'s port mappings are for local
+   `psql`/dashboard access only. A production compose file that drops them
+   (tracked in `docs/ROADMAP.md` Phase 8) is still pending.
+3. **Serve over HTTPS and set `COOKIE_SECURE=true`** — browsers won't set the
+   session cookie over plain HTTP otherwise, so this one is self-enforcing.
+4. **Set `BACKEND_CORS_ORIGINS` to your real domain**, not the `localhost`
+   default.
+5. **Add a rate limit in front of chat/ingest.** Nothing yet stops one account
+   from exhausting the LLM provider's free-tier quota or running up a paid
+   provider's bill (tracked in `docs/ROADMAP.md` Phase 9).
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation.
 
-Next: run the full benchmark (as-shipped vs 2.0) · cross-encoder reranker ablation · multi-user auth · an eval smoke gate in CI · a measured tool-calling agent compared against the fixed pipeline.
+Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · a production (non-dev) Docker Compose file · per-user rate limiting · an ingestion job queue · a measured tool-calling agent compared against the fixed pipeline.
 
 ---
 
