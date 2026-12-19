@@ -128,9 +128,9 @@ flowchart TD
 **Prerequisites:** Docker + Docker Compose, a free [Groq API key](https://console.groq.com/keys), and optionally a free [Mistral API key](https://console.mistral.ai) (used as the RAGAS evaluator; falls back to Groq without it).
 
 ```bash
-git clone https://github.com/VARMA-0407/sourcemind.git
-cd sourcemind
-cp .env.example backend/.env      # then edit backend/.env and set GROQ_API_KEY
+git clone https://github.com/Ravi-Ratna-66/SourceMind.git
+cd SourceMind
+cp .env.example .env      # docker compose reads ./.env (repo root) -- set GROQ_API_KEY, POSTGRES_PASSWORD, SECRET_KEY
 docker compose up --build
 ```
 
@@ -139,6 +139,15 @@ First boot downloads the embedder (~90 MB) and the Whisper model (~460 MB); late
 - **App** → http://localhost:5173
 - **API docs** → http://localhost:8000/docs
 - **Qdrant dashboard** → http://localhost:6333/dashboard
+
+This `docker-compose.yml` is for local development (`--reload`, mounted source, Vite dev server). For a production-shaped build — no `--reload`, no source mounts, the frontend compiled and served by nginx, Postgres/Qdrant ports not published — use `docker-compose.prod.yml` instead:
+
+```bash
+cp .env.example .env      # also set VITE_API_URL to your backend's public URL
+docker compose -f docker-compose.prod.yml up --build -d
+```
+
+Read "Before you deploy anywhere public" below first — a production compose file alone doesn't make a deployment safe.
 
 ---
 
@@ -316,7 +325,7 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 ## Current limitations
 
 - **No full benchmark result yet.** The as-shipped baseline this was meant to compare against no longer exists in this repo's history (its `v1-as-shipped` tag was lost), so the only measurement is the current 2.0 pipeline alone (`eval/results/v2_crag_groq/`) against a 43-question pilot set — this README claims no accuracy numbers against a baseline. The per-source RAGAS scores are a synthetic self-check, not a benchmark.
-- **The Docker Compose setup here is for local development**, not a hardened production deployment: `--reload`, mounted source, and the Vite dev server, all meant for localhost. See "Before you deploy anywhere public" below before putting this on the internet.
+- **`docker-compose.yml` is for local development** (`--reload`, mounted source, the Vite dev server). `docker-compose.prod.yml` is the production-shaped build (compiled frontend served by nginx, no source mounts, DB ports not published) — see "Before you deploy anywhere public" below before putting either on the internet.
 - **MCP (`mcp_server.py`) has no per-user auth.** It's a local stdio tool with unrestricted access to every source, by design — not yet part of the authenticated web app surface.
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
@@ -336,9 +345,9 @@ open internet:
    value, and generate `SECRET_KEY` with
    `python -c "import secrets; print(secrets.token_hex(32))"`.
 2. **Never publish the Postgres (`5432`) or Qdrant (`6333`) ports** to anything
-   but the Docker network — `docker-compose.yml`'s port mappings are for local
-   `psql`/dashboard access only. A production compose file that drops them
-   (tracked in `docs/ROADMAP.md` Phase 8) is still pending.
+   but the Docker network. `docker-compose.yml`'s port mappings are for local
+   `psql`/dashboard access only — use `docker-compose.prod.yml` instead, which
+   doesn't publish them at all.
 3. **Serve over HTTPS and set `COOKIE_SECURE=true`** — browsers won't set the
    session cookie over plain HTTP otherwise, so this one is self-enforcing.
 4. **Set `BACKEND_CORS_ORIGINS` to your real domain**, not the `localhost`
@@ -351,9 +360,9 @@ open internet:
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth · a production (non-dev) Docker Compose file.
 
-Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · a production (non-dev) Docker Compose file · an ingestion job queue · a measured tool-calling agent compared against the fixed pipeline.
+Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · an ingestion job queue · a measured tool-calling agent compared against the fixed pipeline.
 
 ---
 

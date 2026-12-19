@@ -216,7 +216,7 @@ Results are reported per metric (retrieval, answer, citation, abstention, cost).
 
 ## Phase 8: Packaging (₹0)
 
-1. `docker-compose.yml` for production (no `--reload`, no source mounts, built frontend) and `docker-compose.dev.yml` for development. Health checks, plus a seed command that loads the demo corpus.
+1. ~~`docker-compose.yml` for production (no `--reload`, no source mounts, built frontend) and `docker-compose.dev.yml` for development. Health checks~~ **Done**, naming reversed to avoid breaking the existing dev workflow: `docker-compose.yml` stays dev (unchanged), `docker-compose.prod.yml` is the new production file (no `--reload`, no source mounts, frontend built and served by nginx, health checks on every service, Postgres/Qdrant ports not published). A seed command that loads the demo corpus is still pending.
 2. A **static project page** (GitHub Pages):
    - architecture, results, limitations
    - a **replay demo**: about 10 pre-computed questions rendered from real traces, so it can never go down
