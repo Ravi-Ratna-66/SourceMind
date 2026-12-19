@@ -41,6 +41,10 @@ torch==2.4.1
 # === RAGAS evaluation ===
 ragas==0.2.1
 datasets==3.0.1
+pyarrow<18.0.0                    # datasets' transitive dep; >=18 requires numpy>=2, but
+                                   # numpy is pinned to 1.26.4 below for the rest of the stack
+nltk==3.9.1                        # ragas's BleuScore metric imports this eagerly at module
+                                   # import time (ragas/metrics/__init__.py), unconditionally
 
 # === PDF + audio ===
 langdetect==1.0.9                 # detect non-English PDFs to translate at ingestion
