@@ -4,11 +4,17 @@ FastAPI's BackgroundTasks run in-process: a server restart silently kills any
 job in flight, leaving its source stuck at 'processing' (previously papered
 over by marking it 'failed' and asking the user to re-upload -- see git log
 for fail_interrupted_sources). This persists each job in Postgres
-(ingest_jobs) before returning 202, and runs one asyncio worker per process
-that claims jobs with `FOR UPDATE SKIP LOCKED` -- safe even if more than one
-worker is ever running. On startup, requeue_stuck_ingest_jobs() (called from
-main.py's lifespan) puts any row still 'running' back to 'pending', so a
-restart resumes the same job instead of failing it.
+(ingest_jobs) before returning 202. Workers claim jobs with
+`FOR UPDATE SKIP LOCKED`, so any number of them can run at once: in-process
+(the API's lifespan, when RUN_INGEST_WORKER -- local dev) or standalone
+(`python worker.py` -- the prod stack's `worker` container).
+
+Each running job holds a lease: its worker refreshes heartbeat_at every
+HEARTBEAT_INTERVAL_S. Every worker periodically requeues jobs whose lease has
+gone stale (STALE_AFTER_S) -- their worker died mid-job -- so the same upload
+resumes on its own. A fresh lease is never touched, so restarting the API (or
+one of several workers) can't requeue a job that is still being processed.
+On a graceful stop the worker releases its job straight back to 'pending'.
 """
 from __future__ import annotations
 
@@ -28,16 +34,56 @@ from db.postgres import (
     enqueue_ingest_job,
     fail_ingest_job,
     get_source,
+    heartbeat_ingest_job,
+    release_ingest_job,
+    requeue_stuck_ingest_jobs,
     update_source_status,
 )
 
 POLL_INTERVAL_S = 2.0
+HEARTBEAT_INTERVAL_S = 30.0
+# Several missed heartbeats before a job counts as abandoned.
+STALE_AFTER_S = 120.0
+REQUEUE_CHECK_INTERVAL_S = 60.0
 # A job only reaches this many attempts by crashing the whole process on every
 # retry (ordinary ingestion failures are caught inside the pipelines below and
 # never raise) -- stop retrying so a bad file can't crash-loop the server.
 MAX_ATTEMPTS = 3
 
 _worker_task: asyncio.Task | None = None
+
+
+def _touch_alive() -> None:
+    """Liveness signal for the standalone worker's container healthcheck."""
+    path = os.environ.get("WORKER_ALIVE_FILE")
+    if path:
+        try:
+            with open(path, "w") as f:
+                f.write("ok")
+        except OSError:
+            pass
+
+
+async def _heartbeat(job_id: UUID) -> None:
+    """Keep a running job's lease fresh until cancelled. The pipelines push
+    their CPU-heavy steps to threads, so the event loop -- and this -- keeps
+    ticking even during a long Whisper transcription."""
+    while True:
+        await asyncio.sleep(HEARTBEAT_INTERVAL_S)
+        try:
+            await heartbeat_ingest_job(job_id)
+        except Exception as e:
+            print(f"[job_queue] heartbeat failed for job {job_id}: {e}")
+        _touch_alive()
+
+
+async def _requeue_abandoned() -> None:
+    try:
+        n = await requeue_stuck_ingest_jobs(STALE_AFTER_S)
+        if n:
+            print(f"[job_queue] requeued {n} ingestion job(s) whose worker stopped heartbeating")
+    except Exception as e:
+        print(f"[job_queue] requeue check failed: {e}")
 
 
 async def enqueue(source_id: UUID, user_id: UUID | None, job_type: str, payload: dict[str, Any]) -> UUID:
@@ -89,7 +135,14 @@ async def _auto_evaluate(source_id: UUID) -> None:
 
 
 async def _worker_loop() -> None:
+    loop = asyncio.get_running_loop()
+    next_requeue_check = 0.0
     while True:
+        _touch_alive()
+        if loop.time() >= next_requeue_check:
+            await _requeue_abandoned()
+            next_requeue_check = loop.time() + REQUEUE_CHECK_INTERVAL_S
+
         job = await claim_next_ingest_job()
         if job is None:
             await asyncio.sleep(POLL_INTERVAL_S)
@@ -104,9 +157,17 @@ async def _worker_loop() -> None:
             _remove_upload(job)
             continue
 
+        beat = asyncio.create_task(_heartbeat(job["id"]))
         try:
             await _run_job(job)
             await complete_ingest_job(job["id"])
+        except asyncio.CancelledError:
+            # Graceful stop (deploy/restart): hand the job straight back so the
+            # next worker resumes it now rather than after the lease expires.
+            # Safe because every pipeline is idempotent (core/source_index.py).
+            await asyncio.shield(release_ingest_job(job["id"]))
+            print(f"[job_queue] released job {job['id']} back to the queue on shutdown")
+            raise
         except Exception as e:
             # Unexpected -- the pipelines themselves don't raise. Leave the
             # source's own status alone; requeue_stuck_ingest_jobs() (or the
@@ -114,6 +175,8 @@ async def _worker_loop() -> None:
             print(f"[job_queue] job {job['id']} ({job['job_type']}) failed: {e}")
             await fail_ingest_job(job["id"], str(e))
             continue
+        finally:
+            beat.cancel()
 
         _remove_upload(job)
         await _auto_evaluate(job["source_id"])

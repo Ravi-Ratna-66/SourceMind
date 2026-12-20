@@ -19,9 +19,13 @@ PSQL="psql -h ${POSTGRES_HOST:-postgres} -U $POSTGRES_USER -d $POSTGRES_DB -tAc"
 # Never write an empty backup. Right after a disaster the stack comes back up
 # empty, and this service's start-up run would otherwise become the newest
 # ("latest") backup -- restoring it would restore nothing.
-rows=$($PSQL "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM sources)" 2>/dev/null || echo 0)
-if [ "${rows:-0}" -eq 0 ]; then
+# A failed query (DB down, wrong password) is a FAILURE, never "empty" --
+# otherwise a broken backup would skip silently and still report healthy.
+rows=$($PSQL "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM sources)") || {
+    echo "[backup] cannot query the database -- backup FAILED" >&2; exit 1; }
+if [ "$rows" -eq 0 ]; then
     echo "[backup] database has no users or sources -- skipping (an empty backup is never useful)"
+    date +%s > /backups/.last_success  # nothing to protect yet is a healthy state, not a failure
     exit 0
 fi
 

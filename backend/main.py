@@ -10,7 +10,7 @@ from api.routes import auth, chat, evaluate, global_chat, ingest, sources, usage
 from config import settings
 from core import job_queue
 from db.migrations import apply_migrations
-from db.postgres import Database, requeue_stuck_ingest_jobs
+from db.postgres import Database
 from db.qdrant import QdrantStore
 
 
@@ -23,12 +23,10 @@ async def lifespan(app: FastAPI):
         applied = await apply_migrations(conn)
     print(f"[lifespan] applied migrations: {', '.join(applied)}" if applied
           else "[lifespan] schema is up to date")
-    requeued = await requeue_stuck_ingest_jobs()
-    if requeued:
-        print(f"[lifespan] requeued {requeued} ingestion job(s) interrupted by the last restart")
     print("[lifespan] connecting to Qdrant...")
     await QdrantStore.connect()
-    job_queue.start_worker()
+    if settings.RUN_INGEST_WORKER:
+        job_queue.start_worker()  # local dev; the prod stack runs worker.py instead
     print("[lifespan] ready.")
     yield
     # Shutdown

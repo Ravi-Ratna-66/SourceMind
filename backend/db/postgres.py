@@ -192,7 +192,7 @@ async def claim_next_ingest_job() -> Optional[dict[str, Any]]:
     row = await Database.fetchrow(
         """
         UPDATE ingest_jobs
-        SET status = 'running', attempts = attempts + 1, updated_at = NOW()
+        SET status = 'running', attempts = attempts + 1, heartbeat_at = NOW(), updated_at = NOW()
         WHERE id = (
             SELECT id FROM ingest_jobs
             WHERE status = 'pending'
@@ -224,16 +224,42 @@ async def fail_ingest_job(job_id: UUID, error: str) -> None:
     )
 
 
-async def requeue_stuck_ingest_jobs() -> int:
-    """Called on startup: a single in-process worker means any job still
-    'running' can only mean the previous process crashed mid-job. Put it back
-    in the queue instead of failing it, so the same upload resumes on its own."""
+async def heartbeat_ingest_job(job_id: UUID) -> None:
+    """Renew a running job's lease (see core/job_queue.py)."""
+    await Database.execute(
+        "UPDATE ingest_jobs SET heartbeat_at = NOW() WHERE id = $1 AND status = 'running'", job_id,
+    )
+
+
+async def release_ingest_job(job_id: UUID) -> None:
+    """Hand a running job back to the queue on a graceful shutdown. Not a
+    crash, so the attempt it was charged on claim is given back."""
+    await Database.execute(
+        """
+        UPDATE ingest_jobs
+        SET status = 'pending', attempts = GREATEST(attempts - 1, 0), heartbeat_at = NULL, updated_at = NOW()
+        WHERE id = $1 AND status = 'running'
+        """,
+        job_id,
+    )
+
+
+async def requeue_stuck_ingest_jobs(stale_after_s: float) -> int:
+    """Put 'running' jobs whose worker has stopped heartbeating back in the
+    queue: their worker died mid-job (crash, OOM kill, lost machine). A job
+    whose heartbeat is fresh is left alone -- some worker is still on it.
+    Safe to call from any number of processes, at any time."""
     res = await Database.execute(
-        "UPDATE ingest_jobs SET status = 'pending', updated_at = NOW() WHERE status = 'running'"
+        """
+        UPDATE ingest_jobs SET status = 'pending', heartbeat_at = NULL, updated_at = NOW()
+        WHERE status = 'running'
+          AND (heartbeat_at IS NULL OR heartbeat_at < NOW() - make_interval(secs => $1))
+        """,
+        float(stale_after_s),
     )
     try:
         return int(res.split()[-1])
-    except (ValueError, IndexError, AttributeError):
+    except (ValueError, IndexError):
         return 0
 
 

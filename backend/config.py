@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "./uploads"
     BACKEND_CORS_ORIGINS: str = "http://localhost:5173"
 
+    # Run the ingestion worker inside the API process (local dev). The prod
+    # stack sets this false and runs `python worker.py` as its own container,
+    # so Whisper/embedding CPU never competes with chat requests.
+    RUN_INGEST_WORKER: bool = True
+
     # RAGAS
     RAGAS_NUM_QUESTIONS: int = 10
     # Every ingest runs a RAGAS self-check afterwards: ~RAGAS_NUM_QUESTIONS full

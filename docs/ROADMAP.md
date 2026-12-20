@@ -231,7 +231,7 @@ Hosted demo (free tiers, read-only), PDF table extraction as an ablation arm, an
 
 Done: per-user/per-IP rate limiting on chat, ingest, evaluate and auth (`backend/core/ratelimit.py`) — in-memory, per-process; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
 
-Done: a Postgres ingestion job queue (`FOR UPDATE SKIP LOCKED`, `backend/core/job_queue.py`, table `ingest_jobs`). Replaces FastAPI `BackgroundTasks`: a server restart requeues any job still in flight instead of failing it and asking the user to re-upload. At-least-once with idempotent re-runs (each pipeline clears an earlier attempt's chunks first; failures leave no orphans), one worker per process (not yet a separate worker process or horizontally scaled).
+Done: a Postgres ingestion job queue (`FOR UPDATE SKIP LOCKED`, `backend/core/job_queue.py`, table `ingest_jobs`). Replaces FastAPI `BackgroundTasks`: a server restart requeues any job still in flight instead of failing it and asking the user to re-upload. At-least-once with idempotent re-runs (each pipeline clears an earlier attempt's chunks first; failures leave no orphans), a separate worker container in the prod stack with heartbeat leases (safe with any number of workers).
 
 ---
 

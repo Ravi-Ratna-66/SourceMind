@@ -47,11 +47,13 @@ services:
   backend:
     build: ./backend
     env_file: .env
-    environment:
+    environment: &backend-env
       # Always point at the compose services, whatever .env says for local dev.
       # Use a URL-safe POSTGRES_PASSWORD (e.g. hex) -- it is embedded in this URL.
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-sourcemind}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sourcemind}
       QDRANT_URL: http://qdrant:6333
+      # Ingestion runs in the separate `worker` service below, not in the API.
+      RUN_INGEST_WORKER: "false"
     # Trust X-Forwarded-For/-Proto only from the private Docker network (nginx,
     # Caddy), so per-IP rate limits see the real client and the session cookie
     # is marked Secure over HTTPS. Not published: reached only via nginx.
@@ -59,9 +61,8 @@ services:
       uvicorn main:app --host 0.0.0.0 --port 8000
       --proxy-headers --forwarded-allow-ips=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     volumes:
-      - whisper_models:/root/.cache/whisper
-      - hf_models:/root/.cache/huggingface
-      - uploads:/app/uploads
+      - hf_models:/root/.cache/huggingface   # the query embedder
+      - uploads:/app/uploads                 # the API saves uploads; the worker reads them
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,6 +74,36 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+    restart: unless-stopped
+
+  worker:
+    # Ingestion (PDF extraction, Whisper, embedding, RAGAS) in its own process,
+    # so CPU-heavy jobs never slow down chat. Same image as the backend. Jobs
+    # are leased (heartbeat), so the API and the worker restart independently;
+    # on SIGTERM the worker hands its current job back to the queue.
+    build: ./backend
+    env_file: .env
+    environment:
+      <<: *backend-env
+      WORKER_ALIVE_FILE: /tmp/worker_alive
+    command: python worker.py
+    volumes:
+      - whisper_models:/root/.cache/whisper
+      - hf_models:/root/.cache/huggingface
+      - uploads:/app/uploads
+    depends_on:
+      # The API applies migrations and creates the Qdrant collection first.
+      backend:
+        condition: service_healthy
+    healthcheck:
+      # The worker loop touches this file every few seconds when idle and on
+      # every heartbeat (30s) during a job; older than 120s means it's wedged.
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/worker_alive') > 120)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    stop_grace_period: 30s
     restart: unless-stopped
 
   frontend:
