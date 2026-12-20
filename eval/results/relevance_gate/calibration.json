@@ -1,0 +1,124 @@
+{
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "metric": "top-1 dense cosine of the original question",
+  "documents": 12,
+  "missing_docs": [],
+  "answerable": {
+    "n": 33,
+    "min": 0.2094,
+    "p05": 0.2094,
+    "median": 0.6406,
+    "max": 0.871
+  },
+  "unanswerable_in_domain": {
+    "n": 10,
+    "min": 0.0757,
+    "p05": 0.0757,
+    "median": 0.3389,
+    "max": 0.7764
+  },
+  "off_topic_per_document": {
+    "n": 240,
+    "min": -0.0177,
+    "p05": 0.0531,
+    "median": 0.1567,
+    "max": 0.4337
+  },
+  "off_topic_whole_corpus": {
+    "n": 20,
+    "min": 0.1621,
+    "p05": 0.1621,
+    "median": 0.2854,
+    "max": 0.4337
+  },
+  "lowest_answerable": [
+    {
+      "id": "p-040",
+      "category": "follow_up",
+      "doc": "census_income",
+      "score": 0.2094
+    },
+    {
+      "id": "p-043",
+      "category": "follow_up",
+      "doc": "mit_algo_lec1",
+      "score": 0.2302
+    },
+    {
+      "id": "p-042",
+      "category": "follow_up",
+      "doc": "mit_ai_lec1",
+      "score": 0.2973
+    },
+    {
+      "id": "p-004",
+      "category": "factoid",
+      "doc": "mit_linalg_lec1",
+      "score": 0.3624
+    },
+    {
+      "id": "p-002",
+      "category": "factoid",
+      "doc": "mit_algo_lec1",
+      "score": 0.3734
+    }
+  ],
+  "sweep": [
+    {
+      "threshold": 0.05,
+      "answerable_blocked": 0,
+      "unanswerable_blocked": 0,
+      "off_topic_per_document_blocked": 0.046,
+      "off_topic_whole_corpus_blocked": 0.0
+    },
+    {
+      "threshold": 0.1,
+      "answerable_blocked": 0,
+      "unanswerable_blocked": 1,
+      "off_topic_per_document_blocked": 0.2,
+      "off_topic_whole_corpus_blocked": 0.0
+    },
+    {
+      "threshold": 0.12,
+      "answerable_blocked": 0,
+      "unanswerable_blocked": 1,
+      "off_topic_per_document_blocked": 0.296,
+      "off_topic_whole_corpus_blocked": 0.0
+    },
+    {
+      "threshold": 0.15,
+      "answerable_blocked": 0,
+      "unanswerable_blocked": 1,
+      "off_topic_per_document_blocked": 0.454,
+      "off_topic_whole_corpus_blocked": 0.0
+    },
+    {
+      "threshold": 0.18,
+      "answerable_blocked": 0,
+      "unanswerable_blocked": 1,
+      "off_topic_per_document_blocked": 0.633,
+      "off_topic_whole_corpus_blocked": 0.05
+    },
+    {
+      "threshold": 0.2,
+      "answerable_blocked": 0,
+      "unanswerable_blocked": 1,
+      "off_topic_per_document_blocked": 0.733,
+      "off_topic_whole_corpus_blocked": 0.15
+    },
+    {
+      "threshold": 0.25,
+      "answerable_blocked": 2,
+      "unanswerable_blocked": 1,
+      "off_topic_per_document_blocked": 0.875,
+      "off_topic_whole_corpus_blocked": 0.3
+    },
+    {
+      "threshold": 0.3,
+      "answerable_blocked": 3,
+      "unanswerable_blocked": 2,
+      "off_topic_per_document_blocked": 0.958,
+      "off_topic_whole_corpus_blocked": 0.7
+    }
+  ]
+}

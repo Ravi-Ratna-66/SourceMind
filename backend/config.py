@@ -71,6 +71,13 @@ class Settings(BaseSettings):
     MMR_LAMBDA: float = 0.5
     MMR_FETCH_K: int = 20
     MMR_FINAL_K: int = 6
+    # Off-topic gate (core/rag_engine.py): if the question's best dense match
+    # scores below this cosine, retrieval returns nothing -- no query-expansion
+    # calls, and the router answers "not found" without the main model.
+    # Calibrated in eval/results/relevance_gate/calibration.json: 0.15 blocks
+    # none of the pilot's answerable questions (lowest: 0.209) and ~45% of
+    # off-topic ones per document. 0 disables it.
+    RELEVANCE_MIN_SCORE: float = 0.15
     BM25_TOP_K: int = 10
     DENSE_TOP_K: int = 10
 

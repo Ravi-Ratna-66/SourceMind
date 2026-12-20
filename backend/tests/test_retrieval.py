@@ -10,6 +10,16 @@ def run(coro):
     return asyncio.run(coro)
 
 
+@pytest.fixture(autouse=True)
+def _gate_passes(monkeypatch):
+    """The fusion tests below aren't about the off-topic gate: let every
+    question through without touching the embedder or Qdrant."""
+    async def high(question, source_id=None, user_id=None):
+        return 0.9
+
+    monkeypatch.setattr(rag_engine, "top_dense_score", high)
+
+
 def chunk(cid):
     return {"id": cid, "payload": {"source_id": "s1"}, "content": f"text {cid}"}
 
@@ -113,3 +123,66 @@ def test_bm25_cache_rebuilds_only_when_corpus_changes(monkeypatch):
     rows.append({"chunk_id": "c3", "content": "pasta sauce recipe", "source_id": "s1"})
     run(bm25_index.bm25_search("pasta", "s1"))
     assert state["fetches"] == 2               # rebuilt after the change
+
+
+# -- off-topic relevance gate ------------------------------------------------------
+
+
+@pytest.fixture
+def expansions(monkeypatch):
+    calls = []
+
+    async def fake_mq(q):
+        calls.append("multi_query")
+        return ["r1"]
+
+    async def fake_hyde(q):
+        calls.append("hyde")
+        return "hyde"
+
+    async def fake_search(q, source_id=None, user_id=None):
+        calls.append(f"search:{q}")
+        return [chunk("a")]
+
+    monkeypatch.setattr(rag_engine, "generate_multi_queries", fake_mq)
+    monkeypatch.setattr(rag_engine, "generate_hyde", fake_hyde)
+    monkeypatch.setattr(rag_engine, "hybrid_search", fake_search)
+    monkeypatch.setattr(rag_engine.settings, "RELEVANCE_MIN_SCORE", 0.15)
+    return calls
+
+
+def _score(monkeypatch, value, seen=None):
+    async def fake_top(question, source_id=None, user_id=None):
+        if seen is not None:
+            seen.append((source_id, user_id))
+        return value
+
+    monkeypatch.setattr(rag_engine, "top_dense_score", fake_top)
+
+
+def test_off_topic_question_returns_nothing_and_makes_no_llm_calls(monkeypatch, expansions):
+    _score(monkeypatch, 0.07)
+    diag = {}
+    assert run(rag_engine.retrieve("how do I boil pasta?", diagnostics=diag)) == []
+    assert expansions == []                      # no multi-query, no HyDE, no search
+    assert diag["below_relevance_threshold"] == 0.07
+
+
+def test_on_topic_question_runs_the_full_pipeline(monkeypatch, expansions):
+    _score(monkeypatch, 0.21)                    # just above the gate, like the weakest pilot question
+    out = run(rag_engine.retrieve("q"))
+    assert [c["id"] for c in out] == ["a"]
+    assert "multi_query" in expansions and "hyde" in expansions
+
+
+def test_gate_checks_within_the_same_source_and_user_scope(monkeypatch, expansions):
+    seen = []
+    _score(monkeypatch, 0.5, seen)
+    run(rag_engine.retrieve("q", source_id="SRC", user_id="U1"))
+    assert seen == [("SRC", "U1")]
+
+
+def test_gate_can_be_disabled(monkeypatch, expansions):
+    _score(monkeypatch, 0.0)
+    monkeypatch.setattr(rag_engine.settings, "RELEVANCE_MIN_SCORE", 0)
+    assert [c["id"] for c in run(rag_engine.retrieve("q"))] == ["a"]

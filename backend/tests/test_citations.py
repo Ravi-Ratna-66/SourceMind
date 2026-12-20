@@ -186,6 +186,10 @@ def test_graph_model_refusal_shows_no_citations(monkeypatch):
     assert ev["evidence"][0]["status"] == "insufficient"
 
 
+async def _on_topic(question, source_id=None, user_id=None):
+    return 0.9
+
+
 def test_graph_reports_degraded_retrieval(monkeypatch):
     async def fake_classify(q):
         return "simple"
@@ -204,6 +208,7 @@ def test_graph_reports_degraded_retrieval(monkeypatch):
     monkeypatch.setattr(rag_engine, "hybrid_search", search)
     monkeypatch.setattr(rag_engine, "generate_multi_queries", failed)
     monkeypatch.setattr(rag_engine, "generate_hyde", failed)
+    monkeypatch.setattr(rag_engine, "top_dense_score", _on_topic)
     monkeypatch.setattr(rag_engine, "get_main_llm", lambda streaming=False: FakeLLM("X [1]."))
 
     async def run():
@@ -212,6 +217,49 @@ def test_graph_reports_degraded_retrieval(monkeypatch):
     events = asyncio.run(run())
     warnings = [e["value"] for e in events if e["type"] == "warning"]
     assert warnings and sorted(warnings[0]["degraded"]) == ["hyde", "multi_query"]
+
+
+def test_off_topic_question_gets_not_found_after_one_rewrite_without_the_main_model(monkeypatch):
+    """The relevance gate end to end through the graph: the gate empties
+    retrieval, the CRAG retry rewrites once (and is gated again), and the
+    answer is NOT_FOUND with no expansion calls and no main-model call."""
+    calls = []
+
+    async def fake_classify(q):
+        return "simple"
+
+    async def low(question, source_id=None, user_id=None):
+        calls.append(f"gate:{question}")
+        return 0.05
+
+    async def fake_rewrite(q):
+        calls.append("rewrite")
+        return "how to cook pasta"
+
+    async def must_not_run(*a, **kw):
+        raise AssertionError("expansion/search must not run for an off-topic question")
+
+    def no_main_llm(streaming=False):
+        raise AssertionError("the main model must not be called")
+
+    monkeypatch.setattr(agent_router, "classify_query", fake_classify)
+    monkeypatch.setattr(agent_router, "rewrite_query", fake_rewrite)
+    monkeypatch.setattr(rag_engine, "top_dense_score", low)
+    monkeypatch.setattr(rag_engine, "generate_multi_queries", must_not_run)
+    monkeypatch.setattr(rag_engine, "generate_hyde", must_not_run)
+    monkeypatch.setattr(rag_engine, "hybrid_search", must_not_run)
+    monkeypatch.setattr(rag_engine, "get_main_llm", no_main_llm)
+    monkeypatch.setattr(rag_engine.settings, "RELEVANCE_MIN_SCORE", 0.15)
+
+    async def run():
+        return [ev async for ev in agent_router.route_and_stream("pasta?", "s1", [])]
+
+    events = asyncio.run(run())
+    answer = "".join(e["value"] for e in events if e["type"] == "token")
+    assert answer == rag_engine.NOT_FOUND_ANSWER
+    assert calls == ["gate:pasta?", "rewrite", "gate:how to cook pasta"]
+    assert any("corrective_retry" in (e["value"] or {}) for e in events if e["type"] == "warning")
+    assert not [e for e in events if e["type"] == "error"]
 
 
 def test_graph_error_is_reported_not_swallowed(monkeypatch):

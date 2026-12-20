@@ -21,9 +21,11 @@ from uuid import UUID
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from config import settings
+from core.embedder import embed_text
 from core.hybrid_search import hybrid_search, reciprocal_rank_fusion
 from core.llm_providers import make_llm_with_fallback
 from db.postgres import fetch_parent_chunks
+from db.qdrant import QdrantStore
 
 
 # -- LLM clients -----------------------------------------------------------
@@ -87,6 +89,16 @@ async def generate_hyde(question: str) -> str | None:
 
 # -- Retrieval orchestration -----------------------------------------------
 
+async def top_dense_score(
+    question: str, source_id: UUID | None = None, user_id: UUID | None = None,
+) -> float:
+    """Cosine of the single best dense match for the question in scope (0.0 if
+    the scope has no chunks). Cheap: one local embedding + one top-1 search."""
+    vec = await asyncio.to_thread(embed_text, question)
+    hits = await QdrantStore.search(query_vector=vec, source_id=source_id, user_id=user_id, top_k=1)
+    return hits[0]["score"] if hits else 0.0
+
+
 async def retrieve(
     question: str,
     source_id: UUID | None = None,
@@ -105,6 +117,20 @@ async def retrieve(
     answering with a weaker pipeline. `user_id` scopes an otherwise-global
     (`source_id=None`) search to that user's own sources.
     """
+    # Off-topic gate, BEFORE any LLM call. Dense search always returns its
+    # nearest chunks however unrelated they are, so without this an off-topic
+    # question still paid for 2 expansion calls and a full main-model answer,
+    # and the CRAG retry (which fires only on an empty result) never ran.
+    # Returning [] here lets the router's _retrieve() rewrite the question once
+    # -- rescuing a badly phrased on-topic one -- and otherwise answer
+    # NOT_FOUND without the main model.
+    if settings.RELEVANCE_MIN_SCORE > 0:
+        top = await top_dense_score(question, source_id=source_id, user_id=user_id)
+        if top < settings.RELEVANCE_MIN_SCORE:
+            if diagnostics is not None:
+                diagnostics["below_relevance_threshold"] = round(top, 4)
+            return []
+
     queries = [question]
     degraded: list[str] = []
 
