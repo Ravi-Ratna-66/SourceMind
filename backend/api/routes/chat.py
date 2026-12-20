@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from core.agent_router import route_and_stream
+from core import quota
 from core.auth import get_current_user
 from core.ratelimit import rate_limit
 from db.postgres import get_source, insert_chat_message
@@ -42,6 +43,8 @@ async def chat_stream(
                 parsed_history = []
         except Exception:
             parsed_history = []
+
+    await quota.consume(user, "chat")
 
     # Persist user message
     try:

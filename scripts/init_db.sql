@@ -89,6 +89,18 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_ingest_jobs_status ON ingest_jobs(status);
 
+-- Daily usage counters for per-user and global quotas (core/quota.py).
+-- One row per user per UTC day per bucket ('chat', 'ingest', 'evaluate').
+CREATE TABLE IF NOT EXISTS usage_daily (
+    user_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day      DATE NOT NULL,
+    bucket   VARCHAR(20) NOT NULL,
+    count    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day, bucket)
+);
+
+CREATE INDEX IF NOT EXISTS idx_usage_daily_day_bucket ON usage_daily(day, bucket);
+
 -- Chat history: per-source conversation memory
 CREATE TABLE IF NOT EXISTS chat_history (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -1,12 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { register } from "../api/client";
+import { getSignupMode, register } from "../api/client";
 
 export default function RegisterPage({ onAuthed }) {
   const nav = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [mode, setMode] = useState("open"); // "open" | "invite" | "closed"
+
+  useEffect(() => {
+    getSignupMode().then(setMode).catch(() => {}); // on error, let the server decide
+  }, []);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -15,7 +21,7 @@ export default function RegisterPage({ onAuthed }) {
     setError("");
     setPending(true);
     try {
-      const user = await register(email, password);
+      const user = await register(email, password, inviteCode);
       onAuthed(user);
       nav("/");
     } catch (err) {
@@ -39,6 +45,12 @@ export default function RegisterPage({ onAuthed }) {
           Your sources are private to your account.
         </p>
 
+        {mode === "closed" ? (
+          <p className="mt-8 rounded-lg border border-line bg-paper px-4 py-3 text-sm text-ink-soft">
+            Registration is currently closed. If you already have an account,{" "}
+            <Link to="/login" className="text-emerald underline">log in</Link>.
+          </p>
+        ) : (
         <form onSubmit={submit} className="mt-8 space-y-4">
           <div>
             <label className="eyebrow mb-1.5 block text-ink-faint">Email</label>
@@ -65,6 +77,20 @@ export default function RegisterPage({ onAuthed }) {
             />
           </div>
 
+          {mode === "invite" && (
+            <div>
+              <label className="eyebrow mb-1.5 block text-ink-faint">Invite code</label>
+              <input
+                type="text"
+                required
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                className="w-full rounded-lg border border-line bg-paper px-3 py-2.5 text-sm text-ink placeholder:text-ink-faint focus:border-emerald focus:outline-none"
+                placeholder="from whoever invited you"
+              />
+            </div>
+          )}
+
           {error && <p className="text-xs text-coral">{error}</p>}
 
           <motion.button
@@ -76,6 +102,7 @@ export default function RegisterPage({ onAuthed }) {
             {pending ? "Creating account…" : "Create account"}
           </motion.button>
         </form>
+        )}
 
         <p className="mt-6 text-center text-sm text-ink-faint">
           Already have an account?{" "}

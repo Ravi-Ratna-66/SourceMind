@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routes import auth, chat, evaluate, global_chat, ingest, sources
+from api.routes import auth, chat, evaluate, global_chat, ingest, sources, usage
 from config import settings
 from core import job_queue
 from db.postgres import Database, requeue_stuck_ingest_jobs
@@ -56,6 +56,7 @@ app.include_router(sources.router)
 app.include_router(chat.router)
 app.include_router(global_chat.router)
 app.include_router(evaluate.router)
+app.include_router(usage.router)
 
 
 @app.get("/")

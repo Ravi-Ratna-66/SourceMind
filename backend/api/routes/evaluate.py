@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api.schemas import EvalResultModel
 from config import settings
+from core import quota
 from core.auth import get_current_user
 from core.evaluator import evaluate_source
 from core.ratelimit import rate_limit
@@ -31,6 +32,7 @@ async def trigger_evaluation(
             detail=f"Cannot evaluate — source status is '{src['status']}'.",
         )
 
+    await quota.consume(user, "evaluate")
     background_tasks.add_task(evaluate_source, source_id)
     return {"status": "evaluation_started", "source_id": str(source_id)}
 

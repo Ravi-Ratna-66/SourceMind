@@ -208,3 +208,44 @@ def test_trusted_proxy_forwarded_proto_makes_the_cookie_secure(client, monkeypat
     hdr = {"X-Forwarded-Proto": "https"}
     assert "secure" in _register_cookie_header(trusted, "proxied@example.com", headers=hdr)
     assert "secure" not in _register_cookie_header(untrusted, "spoofed@example.com", headers=hdr)
+
+
+# -- signup modes -----------------------------------------------------------------
+
+
+def _try_register(client, email, invite_code=None):
+    body = {"email": email, "password": "hunter22222"}
+    if invite_code is not None:
+        body["invite_code"] = invite_code
+    return client.post("/api/auth/register", json=body)
+
+
+def test_open_signup_needs_no_code(client, monkeypatch):
+    monkeypatch.setattr(settings, "SIGNUP_MODE", "open")
+    assert client.get("/api/auth/signup").json() == {"mode": "open"}
+    assert _try_register(client, "open@example.com").status_code == 201
+
+
+def test_invite_signup_requires_the_right_code(client, monkeypatch):
+    monkeypatch.setattr(settings, "SIGNUP_MODE", "invite")
+    monkeypatch.setattr(settings, "SIGNUP_INVITE_CODE", "letmein-123")
+    assert client.get("/api/auth/signup").json() == {"mode": "invite"}
+    assert _try_register(client, "none@example.com").status_code == 403
+    assert _try_register(client, "wrong@example.com", "nope").status_code == 403
+    assert _try_register(client, "right@example.com", "letmein-123").status_code == 201
+
+
+def test_invite_mode_without_a_code_configured_fails_closed(client, monkeypatch):
+    monkeypatch.setattr(settings, "SIGNUP_MODE", "invite")
+    monkeypatch.setattr(settings, "SIGNUP_INVITE_CODE", "")
+    assert client.get("/api/auth/signup").json() == {"mode": "closed"}
+    assert _try_register(client, "x@example.com", "").status_code == 403
+
+
+def test_closed_signup_still_allows_existing_users_to_log_in(client, monkeypatch):
+    monkeypatch.setattr(settings, "SIGNUP_MODE", "open")
+    _try_register(client, "early@example.com")
+    monkeypatch.setattr(settings, "SIGNUP_MODE", "closed")
+    assert _try_register(client, "late@example.com").status_code == 403
+    r = client.post("/api/auth/login", json={"email": "early@example.com", "password": "hunter22222"})
+    assert r.status_code == 200

@@ -332,6 +332,7 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
 - **Ingestion runs through a durable Postgres-backed queue** (`ingest_jobs`, `backend/core/job_queue.py`), not a FastAPI `BackgroundTask`. A restart requeues any job still in flight instead of failing it. It's at-least-once: a crash between finishing a job and marking it `done` causes one harmless re-run on restart. One asyncio worker per process, not yet a separate worker process or horizontally scaled.
+- **Daily quotas live in Postgres** (`usage_daily`, `backend/core/quota.py`): per user and globally, per UTC day, for chat, ingest and evaluate, so they survive restarts. The per-user check is atomic; the global cap is a soft cap that can overshoot by a few requests under heavy concurrency.
 - **Rate limiting is in-memory and per-process.** `core/ratelimit.py` caps chat/ingest/evaluate per user and auth per IP, but counters reset on restart and aren't shared across workers — fine for the single-process deployment this runs as today; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
 - **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.
 
@@ -357,7 +358,13 @@ open internet:
 4. **Keep one origin.** Leave `VITE_API_URL` empty so the app calls `/api` on
    its own host. Splitting the API onto another domain means configuring
    `BACKEND_CORS_ORIGINS` and cross-site cookies yourself.
-5. **Rate limiting is per-process, in-memory.** It's on by default (chat,
+5. **Decide who can sign up, and cap the daily cost.** `SIGNUP_MODE` is
+   `open`, `invite` (requires `SIGNUP_INVITE_CODE`) or `closed`. Daily quotas
+   (`DAILY_QUOTA_*` per user, `GLOBAL_DAILY_QUOTA_*` across everyone, stored in
+   Postgres) stop one account — or a wave of new ones — from exhausting your
+   free LLM quota for the day; set `AUTO_EVAL_AFTER_INGEST=false` so each
+   upload doesn't also run a full RAGAS evaluation.
+6. **Rate limiting is per-process, in-memory.** It's on by default (chat,
    ingest, evaluate per user; register/login per IP — see
    `backend/core/ratelimit.py`), but if you ever run more than one backend
    worker/process, put a shared backend (e.g. Redis) behind it first, since

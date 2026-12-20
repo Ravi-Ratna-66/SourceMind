@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -89,6 +90,26 @@ class Settings(BaseSettings):
 
     # RAGAS
     RAGAS_NUM_QUESTIONS: int = 10
+    # Every ingest runs a RAGAS self-check afterwards: ~RAGAS_NUM_QUESTIONS full
+    # RAG runs plus judge calls per upload. Turn off on a public deployment to
+    # keep uploads cheap; users can still trigger it via POST /api/evaluate.
+    AUTO_EVAL_AFTER_INGEST: bool = True
+
+    # Daily quotas (core/quota.py), per UTC day, stored in Postgres so they
+    # survive restarts and are shared across workers. 0 = unlimited.
+    # Per user:
+    DAILY_QUOTA_CHAT: int = 100
+    DAILY_QUOTA_INGEST: int = 20
+    DAILY_QUOTA_EVALUATE: int = 10
+    # Across all users combined -- caps what open signup can cost you:
+    GLOBAL_DAILY_QUOTA_CHAT: int = 1000
+    GLOBAL_DAILY_QUOTA_INGEST: int = 200
+    GLOBAL_DAILY_QUOTA_EVALUATE: int = 50
+
+    # Who may register: open (anyone) | invite (needs SIGNUP_INVITE_CODE) |
+    # closed (no new accounts). invite with an empty code behaves as closed.
+    SIGNUP_MODE: Literal["open", "invite", "closed"] = "open"
+    SIGNUP_INVITE_CODE: str = ""
 
     # Auth. SECRET_KEY signs session JWTs; like the LLM provider keys above, it
     # defaults to empty and core/auth.py raises clearly if it's used while unset

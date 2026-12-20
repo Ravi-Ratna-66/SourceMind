@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { buildChatStreamUrl, buildGlobalChatStreamUrl } from "../api/client";
+import { buildChatStreamUrl, buildGlobalChatStreamUrl, getUsage } from "../api/client";
 
 /**
  * Hook for SSE-based streaming chat.
@@ -109,17 +109,25 @@ export function useStreamingChat({ mode = "source", sourceId = null } = {}) {
         }
       };
 
-      es.onerror = () => {
+      es.onerror = async () => {
         es.close();
         esRef.current = null;
         setIsStreaming(false);
+        // EventSource can't read an error response's body, so a 429 from the
+        // daily quota looks like any dropped connection. Ask /api/usage
+        // whether that's what happened, to show a real reason.
+        let reason = "[connection lost — please try again]";
+        try {
+          const chat = (await getUsage()).buckets.chat;
+          if (chat.limit && chat.used >= chat.limit) {
+            reason = `[daily limit reached — ${chat.limit} questions per day; resets at 00:00 UTC]`;
+          }
+        } catch {
+          /* keep the generic message */
+        }
         // Surface dropped/failed connections instead of leaving a blank bubble.
         setMessages((prev) =>
-          prev.map((m) =>
-            m.id === asstId && !m.content
-              ? { ...m, content: "[connection lost — please try again]" }
-              : m
-          )
+          prev.map((m) => (m.id === asstId && !m.content ? { ...m, content: reason } : m))
         );
       };
     },

@@ -84,6 +84,52 @@ async def get_user_by_id(user_id: UUID) -> Optional[dict[str, Any]]:
     return dict(row) if row else None
 
 
+# -- Daily usage quotas (core/quota.py) -------------------------------------
+
+_TODAY_UTC = "(now() AT TIME ZONE 'utc')::date"
+
+
+async def increment_daily_usage(user_id: UUID, bucket: str, limit: int) -> Optional[int]:
+    """Atomically count one use of `bucket` for today (UTC), unless the user is
+    already at `limit`. Returns the new count, or None if the limit was hit.
+
+    One statement, so two concurrent requests can't both slip past the limit:
+    the ON CONFLICT update only fires while count < limit, and RETURNING yields
+    no row when it doesn't.
+    """
+    row = await Database.fetchrow(
+        f"""
+        INSERT INTO usage_daily (user_id, day, bucket, count)
+        VALUES ($1, {_TODAY_UTC}, $2, 1)
+        ON CONFLICT (user_id, day, bucket)
+            DO UPDATE SET count = usage_daily.count + 1
+            WHERE usage_daily.count < $3
+        RETURNING count
+        """,
+        user_id, bucket, limit,
+    )
+    return row["count"] if row else None
+
+
+async def get_global_daily_usage(bucket: str) -> int:
+    """Today's (UTC) total use of `bucket` across every user."""
+    row = await Database.fetchrow(
+        f"SELECT COALESCE(SUM(count), 0) AS total FROM usage_daily "
+        f"WHERE day = {_TODAY_UTC} AND bucket = $1",
+        bucket,
+    )
+    return int(row["total"])
+
+
+async def get_user_daily_usage(user_id: UUID) -> dict[str, int]:
+    """Today's (UTC) count per bucket for one user."""
+    rows = await Database.fetch(
+        f"SELECT bucket, count FROM usage_daily WHERE user_id = $1 AND day = {_TODAY_UTC}",
+        user_id,
+    )
+    return {r["bucket"]: r["count"] for r in rows}
+
+
 # -- Convenience helpers ---------------------------------------------------
 
 async def create_source(

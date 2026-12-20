@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from api.schemas import IngestResponse, VideoIngestRequest
 from config import settings
+from core import quota
 from core.auth import get_current_user
 from core.job_queue import enqueue
 from core.ratelimit import rate_limit
@@ -66,6 +67,7 @@ async def ingest_pdf(
     file: UploadFile = File(...),
     user: UUID = Depends(get_current_user),
 ):
+    await quota.consume(user, "ingest")  # before reading the upload, not after
     pdf_path = await _save_upload(file, {".pdf"}, settings.MAX_PDF_SIZE_MB, magic=b"%PDF-")
     name = _display_name(file.filename)
     source_id = await create_source(source_type="document", title=name, filename=name, user_id=user)
@@ -83,6 +85,7 @@ async def ingest_youtube(
         url = validate_video_url(payload.youtube_url)
     except UnsafeURLError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await quota.consume(user, "ingest")
     source_id = await create_source(source_type="video", title="Pending - fetching title",
                                     youtube_url=url, user_id=user)
     await enqueue(source_id, user, "video", {"url": url})
@@ -95,6 +98,7 @@ async def ingest_video_upload(
     file: UploadFile = File(...),
     user: UUID = Depends(get_current_user),
 ):
+    await quota.consume(user, "ingest")  # before reading the upload, not after
     video_path = await _save_upload(file, ALLOWED_VIDEO_EXT, settings.MAX_VIDEO_SIZE_MB)
     name = _display_name(file.filename)
     source_id = await create_source(source_type="video", title=name, filename=name, user_id=user)

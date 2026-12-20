@@ -12,8 +12,22 @@ export const api = axios.create({
 
 // -- Auth --------------------------------------------------------------
 
-export const register = async (email, password) => {
-  const { data } = await api.post("/api/auth/register", { email, password });
+export const register = async (email, password, inviteCode) => {
+  const body = { email, password };
+  if (inviteCode) body.invite_code = inviteCode;
+  const { data } = await api.post("/api/auth/register", body);
+  return data;
+};
+
+// "open" | "invite" | "closed" -- what the register page should show.
+export const getSignupMode = async () => {
+  const { data } = await api.get("/api/auth/signup");
+  return data.mode;
+};
+
+// Today's quota usage: { resets_at, buckets: { chat: { used, limit }, ... } }
+export const getUsage = async () => {
+  const { data } = await api.get("/api/usage");
   return data;
 };
 

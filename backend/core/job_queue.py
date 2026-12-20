@@ -16,6 +16,7 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
+from config import settings
 from core.document_pipeline import ingest_document
 from core.evaluator import evaluate_source
 from core.video_pipeline import ingest_video, ingest_video_file
@@ -57,6 +58,8 @@ async def _run_job(job: dict[str, Any]) -> None:
 
     # Each pipeline above catches its own exceptions and sets the source's
     # status itself; only run eval if ingestion actually reached 'ready'.
+    if not settings.AUTO_EVAL_AFTER_INGEST:
+        return
     src = await get_source(source_id)
     if src and src.get("status") == "ready":
         await evaluate_source(source_id)

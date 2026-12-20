@@ -2,6 +2,7 @@
 token is a cookie rather than an Authorization header."""
 from __future__ import annotations
 
+import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -34,8 +35,32 @@ def _set_session_cookie(request: Request, response: Response, user_id: UUID) -> 
     )
 
 
+def _signup_mode() -> str:
+    """invite with no code configured is treated as closed: fail safe, never open."""
+    if settings.SIGNUP_MODE == "invite" and not settings.SIGNUP_INVITE_CODE:
+        return "closed"
+    return settings.SIGNUP_MODE
+
+
+def _check_signup_allowed(invite_code: str | None) -> None:
+    mode = _signup_mode()
+    if mode == "closed":
+        raise HTTPException(status_code=403, detail="Registration is closed.")
+    if mode == "invite" and not secrets.compare_digest(
+        (invite_code or "").encode(), settings.SIGNUP_INVITE_CODE.encode()
+    ):
+        raise HTTPException(status_code=403, detail="A valid invite code is required to register.")
+
+
+@router.get("/signup")
+async def signup_mode():
+    """Lets the register page show an invite-code field, or a closed notice."""
+    return {"mode": _signup_mode()}
+
+
 @router.post("/register", response_model=UserPublic, status_code=201, dependencies=[Depends(_auth_rate_limit)])
 async def register(payload: UserRegister, request: Request, response: Response):
+    _check_signup_allowed(payload.invite_code)
     if await get_user_by_email(payload.email):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
     user_id = await create_user(payload.email, hash_password(payload.password))

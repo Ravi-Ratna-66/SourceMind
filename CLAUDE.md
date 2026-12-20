@@ -75,6 +75,10 @@ Key structural facts:
 - **Sparse vectors are NOT stored in Qdrant.** Contrary to the PRD's "sparse vectors enabled" claim, `db/qdrant.py` creates a dense-only collection. BM25 is a separate path: `core/bm25_index.py` pulls the text corpus from the Postgres `bm25_index` table and builds a fresh `BM25Okapi` index **per query**. Simple and fine at this scale; the place to change if retrieval gets slow.
 - **Source isolation via metadata filter.** Every Qdrant/BM25 call filters by `source_id`. Passing `source_id=None` (the global-chat path, `api/routes/global_chat.py`) omits the filter and searches across all sources.
 
+### Cost controls
+
+Two layers, both checked inside the routes: `core/ratelimit.py` (in-memory, per process, stops bursts) and `core/quota.py` (daily per-user + global caps in the Postgres `usage_daily` table, survives restarts). Call `quota.consume(user, bucket)` **after** a request is validated (404/409 shouldn't cost quota) but **before** expensive work — for uploads that means before reading the file. Any new LLM-spending route needs both. Route tests that hit these routes must stub `quota.consume` (see `tests/test_security.py`), or they'll try to reach Postgres. `SIGNUP_MODE` (open | invite | closed) gates `/api/auth/register`; invite with an empty code fails closed.
+
 ### Data layer
 
 - `db/postgres.py` — a thin async `Database` classmethod wrapper over an asyncpg pool, plus typed helper functions (`create_source`, `insert_parent_chunks`, `fetch_bm25_corpus`, `insert_eval_result`, etc.). All raw SQL; no ORM despite SQLAlchemy being in requirements. NaN floats are scrubbed to `None` in several places because RAGAS can emit NaN.

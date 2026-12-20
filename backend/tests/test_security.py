@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes import ingest
-from core import ratelimit
+from core import quota, ratelimit
 from core.auth import get_current_user
 from utils.url_safety import UnsafeURLError, safe_upload_name, validate_video_url
 
@@ -61,13 +61,19 @@ def client(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ingest, "create_source", fake_create_source)
     monkeypatch.setattr(ingest, "enqueue", fake_enqueue)
+    consumed = []
+
+    async def fake_consume(user_id, bucket):
+        consumed.append(bucket)
+
+    monkeypatch.setattr(quota, "consume", fake_consume)
     monkeypatch.setattr(ingest.settings, "UPLOAD_DIR", str(tmp_path))
     ratelimit.clear()
     app = FastAPI()
     app.include_router(ingest.router)
     app.dependency_overrides[get_current_user] = lambda: FAKE_USER_ID
     c = TestClient(app)
-    c.created, c.scheduled, c.dir = created, scheduled, tmp_path
+    c.created, c.scheduled, c.dir, c.consumed = created, scheduled, tmp_path, consumed
     return c
 
 
@@ -98,3 +104,9 @@ def test_video_ssrf_rejected_by_api(client):
     assert r.status_code == 400 and client.created == []
     r = client.post("/api/ingest/video", json={"youtube_url": "https://youtu.be/abc123"})
     assert r.status_code == 202
+
+
+def test_ingest_counts_quota_before_reading_the_upload(client):
+    client.post("/api/ingest/document",
+                files={"file": ("doc.pdf", b"%PDF-1.4 tiny", "application/pdf")})
+    assert client.consumed == ["ingest"]
