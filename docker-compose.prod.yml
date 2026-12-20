@@ -1,12 +1,14 @@
-version: "3.9"
-
 # Production stack: no --reload, no source bind-mounts (the backend and
 # frontend images are built once and run as-is), and the frontend is a
 # compiled static build served by nginx instead of the Vite dev server.
 #
 # Reads ./.env (same directory as this file, NOT backend/.env -- see
-# README.md "Quick start (Docker)"). Still only a starting point: see
-# README.md "Before you deploy anywhere public" for HTTPS, CORS and secrets.
+# README.md "Quick start (Docker)").
+#
+# Traffic: internet -> caddy (:80/:443, TLS) -> frontend nginx (SPA + /api
+# proxy) -> backend. Only Caddy is published; everything else is reachable
+# only on the internal Docker network. Set SITE_ADDRESS=yourdomain.com in .env
+# for automatic HTTPS; unset, it serves plain HTTP on :80 for local testing.
 #
 # Usage:
 #   cp .env.example .env   # fill in real secrets; see .env.example
@@ -46,8 +48,17 @@ services:
   backend:
     build: ./backend
     env_file: .env
-    ports:
-      - "8000:8000"
+    environment:
+      # Always point at the compose services, whatever .env says for local dev.
+      # Use a URL-safe POSTGRES_PASSWORD (e.g. hex) -- it is embedded in this URL.
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-sourcemind}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sourcemind}
+      QDRANT_URL: http://qdrant:6333
+    # Trust X-Forwarded-For/-Proto only from the private Docker network (nginx,
+    # Caddy), so per-IP rate limits see the real client and the session cookie
+    # is marked Secure over HTTPS. Not published: reached only via nginx.
+    command: >
+      uvicorn main:app --host 0.0.0.0 --port 8000
+      --proxy-headers --forwarded-allow-ips=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     volumes:
       - whisper_models:/root/.cache/whisper
       - hf_models:/root/.cache/huggingface
@@ -70,12 +81,30 @@ services:
       context: ./frontend
       dockerfile: Dockerfile.prod
       args:
-        VITE_API_URL: ${VITE_API_URL:?Set VITE_API_URL in .env to your backend's public URL}
-    ports:
-      - "80:80"
+        # Empty = same origin: the SPA calls /api on whatever host served it,
+        # and nginx proxies it to the backend. Only set this to host the API
+        # on a different origin (then cookies/CORS need extra configuration).
+        VITE_API_URL: ${VITE_API_URL:-}
+    # Not published: Caddy is the only public entry point.
     depends_on:
       backend:
         condition: service_healthy
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # certificates -- keep, or Let's Encrypt rate limits bite
+      - caddy_config:/config
+    depends_on:
+      - frontend
     restart: unless-stopped
 
 volumes:
@@ -84,3 +113,5 @@ volumes:
   whisper_models:
   hf_models:
   uploads:
+  caddy_data:
+  caddy_config:

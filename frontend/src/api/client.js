@@ -1,6 +1,8 @@
 import axios from "axios";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+// Unset (dev) -> the backend on :8000. Set to "" (the production build) -> same
+// origin: requests go to /api on the host that served the page, proxied by nginx.
+const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
 export const api = axios.create({
   baseURL: API_URL,

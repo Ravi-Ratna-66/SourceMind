@@ -1,0 +1,17 @@
+# Edge proxy for docker-compose.prod.yml.
+#
+# SITE_ADDRESS=yourdomain.com  -> Caddy gets and renews a Let's Encrypt
+#                                 certificate automatically and redirects HTTP
+#                                 to HTTPS (the domain's DNS A record must point
+#                                 at this server, and ports 80/443 must be open).
+# SITE_ADDRESS unset           -> plain HTTP on :80 (local testing only).
+#
+# Caddy replaces any client-sent X-Forwarded-For with the real client IP, which
+# is what the backend's per-IP rate limit (login/register) relies on.
+{$SITE_ADDRESS::80} {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy frontend:80
+}

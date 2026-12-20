@@ -27,6 +27,7 @@ npm run build      # production build
 
 - App: http://localhost:5173 · API docs: http://localhost:8000/docs · Qdrant: http://localhost:6333/dashboard
 - `docker compose up --build` also runs the whole stack, but local dev normally uses only the two DB containers.
+- **Production stack** (`docker-compose.prod.yml`): Caddy (only published service, TLS via `SITE_ADDRESS`) → frontend nginx (SPA + proxies `/api`, `/docs`, `/health`; `frontend/nginx.conf`) → backend. Single origin, so the prod build sets `VITE_API_URL=""` (client.js uses `??`, so empty means same-origin, unset means `localhost:8000`). The backend runs with `--proxy-headers --forwarded-allow-ips=<private ranges>`: without it, `request.client.host` is the proxy and every visitor shares one per-IP rate-limit bucket, and the cookie isn't marked Secure over HTTPS. Never widen that to `*` — uvicorn then trusts the client-supplied leftmost `X-Forwarded-For`.
 
 ### Environment gotchas (these have bitten before)
 

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from api.routes import auth
 from config import settings
+from core import ratelimit
 from core.auth import (
     create_access_token,
     decode_access_token,
@@ -102,6 +103,9 @@ def test_protected_route_accepts_a_valid_cookie():
 
 @pytest.fixture
 def client(monkeypatch):
+    # Every test here registers/logs in from the same TestClient IP; reset the
+    # per-IP auth rate limit so tests don't 429 depending on run order.
+    ratelimit.clear()
     users_by_email: dict[str, dict] = {}
     users_by_id: dict[UUID, dict] = {}
 
@@ -170,3 +174,37 @@ def test_me_reflects_the_logged_in_user_then_logout_revokes_it(client):
     client.post("/api/auth/logout")
     after = client.get("/api/auth/me")
     assert after.status_code == 401
+
+
+# -- Secure cookie behind the production proxies --------------------------------
+
+
+def _register_cookie_header(client: TestClient, email: str, **kw) -> str:
+    r = client.post("/api/auth/register", json={"email": email, "password": "hunter22222"}, **kw)
+    assert r.status_code == 201
+    return r.headers["set-cookie"].lower()
+
+
+def test_cookie_is_not_secure_over_plain_http(client, monkeypatch):
+    monkeypatch.setattr(settings, "COOKIE_SECURE", False)
+    assert "secure" not in _register_cookie_header(client, "http@example.com")
+
+
+def test_cookie_is_secure_when_the_request_arrived_over_https(client, monkeypatch):
+    monkeypatch.setattr(settings, "COOKIE_SECURE", False)
+    https = TestClient(client.app, base_url="https://testserver")
+    assert "secure" in _register_cookie_header(https, "https@example.com")
+
+
+def test_trusted_proxy_forwarded_proto_makes_the_cookie_secure(client, monkeypatch):
+    # The prod stack: Caddy terminates TLS and nginx forwards plain HTTP with
+    # X-Forwarded-Proto: https; uvicorn's --proxy-headers rewrites the scheme
+    # only when the connecting peer is a trusted proxy.
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    monkeypatch.setattr(settings, "COOKIE_SECURE", False)
+    trusted = TestClient(ProxyHeadersMiddleware(client.app, trusted_hosts="testclient"))
+    untrusted = TestClient(ProxyHeadersMiddleware(client.app, trusted_hosts="10.0.0.1"))
+    hdr = {"X-Forwarded-Proto": "https"}
+    assert "secure" in _register_cookie_header(trusted, "proxied@example.com", headers=hdr)
+    assert "secure" not in _register_cookie_header(untrusted, "spoofed@example.com", headers=hdr)

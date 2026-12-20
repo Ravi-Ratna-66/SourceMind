@@ -143,9 +143,11 @@ First boot downloads the embedder (~90 MB) and the Whisper model (~460 MB); late
 This `docker-compose.yml` is for local development (`--reload`, mounted source, Vite dev server). For a production-shaped build — no `--reload`, no source mounts, the frontend compiled and served by nginx, Postgres/Qdrant ports not published — use `docker-compose.prod.yml` instead:
 
 ```bash
-cp .env.example .env      # also set VITE_API_URL to your backend's public URL
+cp .env.example .env      # set real secrets, and SITE_ADDRESS=yourdomain.com for HTTPS
 docker compose -f docker-compose.prod.yml up --build -d
 ```
+
+Only one container is published: **Caddy** on ports 80/443. It terminates TLS (a Let's Encrypt certificate for `SITE_ADDRESS`, obtained and renewed automatically) and forwards to the frontend's nginx, which serves the compiled app and proxies `/api`, `/docs` and `/health` to the backend on the internal Docker network. The browser therefore sees a single origin: no CORS, and the session cookie is first-party and marked `Secure` automatically over HTTPS. With `SITE_ADDRESS` unset it serves plain HTTP on :80, for local testing.
 
 Read "Before you deploy anywhere public" below first — a production compose file alone doesn't make a deployment safe.
 
@@ -348,10 +350,13 @@ open internet:
    but the Docker network. `docker-compose.yml`'s port mappings are for local
    `psql`/dashboard access only — use `docker-compose.prod.yml` instead, which
    doesn't publish them at all.
-3. **Serve over HTTPS and set `COOKIE_SECURE=true`** — browsers won't set the
-   session cookie over plain HTTP otherwise, so this one is self-enforcing.
-4. **Set `BACKEND_CORS_ORIGINS` to your real domain**, not the `localhost`
-   default.
+3. **Serve over HTTPS.** Set `SITE_ADDRESS` to your domain in `.env` and the
+   prod stack's Caddy handles certificates, the HTTP→HTTPS redirect and HSTS;
+   the session cookie becomes `Secure` on its own (via the trusted
+   `X-Forwarded-Proto`), so `COOKIE_SECURE` doesn't need setting.
+4. **Keep one origin.** Leave `VITE_API_URL` empty so the app calls `/api` on
+   its own host. Splitting the API onto another domain means configuring
+   `BACKEND_CORS_ORIGINS` and cross-site cookies yourself.
 5. **Rate limiting is per-process, in-memory.** It's on by default (chat,
    ingest, evaluate per user; register/login per IP — see
    `backend/core/ratelimit.py`), but if you ever run more than one backend
