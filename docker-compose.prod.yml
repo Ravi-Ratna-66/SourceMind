@@ -90,6 +90,28 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  backup:
+    # Postgres dump + Qdrant snapshot every BACKUP_INTERVAL_HOURS into
+    # ${BACKUP_DIR:-./backups}/<UTC timestamp>/, pruned after BACKUP_KEEP_DAYS.
+    # Copy that folder OFF this machine (see README "Backups"): a backup on the
+    # same disk doesn't survive losing the server. Restore: backup/restore.sh.
+    build: ./backup
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sourcemind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-sourcemind}
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-sourcemind}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      # After the backend: it applies the migrations and creates the Qdrant
+      # collection, so the first backup isn't of a half-initialised stack.
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
   caddy:
     image: caddy:2-alpine
     environment:

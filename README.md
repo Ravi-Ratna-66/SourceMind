@@ -338,6 +338,23 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 - **Rate limiting is in-memory and per-process.** `core/ratelimit.py` caps chat/ingest/evaluate per user and auth per IP, but counters reset on restart and aren't shared across workers — fine for the single-process deployment this runs as today; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
 - **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.
 
+## Backups
+
+`docker-compose.prod.yml` runs a `backup` service: every `BACKUP_INTERVAL_HOURS` (default 24) it writes a Postgres dump **and** a Qdrant collection snapshot to `./backups/<UTC timestamp>/` (override with `BACKUP_DIR`), with a checksummed manifest, and prunes backups older than `BACKUP_KEEP_DAYS` (default 7). Both halves are needed: Qdrant holds the vectors and chunk metadata (pages, timestamps), which can't be rebuilt from Postgres. It never writes a backup of an empty database (so a stack brought back up empty after a disaster can't overwrite your newest real backup), and its healthcheck turns unhealthy if no backup has succeeded for 1.5 intervals.
+
+**Copy `./backups` off the server** (e.g. a nightly `rclone sync` / `aws s3 sync` to object storage). A backup on the same disk doesn't survive losing the machine.
+
+Restore (replaces the current data):
+
+```bash
+docker compose -f docker-compose.prod.yml stop backend
+docker compose -f docker-compose.prod.yml run --rm --no-deps backup restore.sh            # list backups
+docker compose -f docker-compose.prod.yml run --rm --no-deps backup restore.sh 20261220T030000Z --yes
+docker compose -f docker-compose.prod.yml start backend
+```
+
+`--no-deps` matters: without it, `run` starts the backend again and the restore would write into a live database. Without `--yes`, the script only verifies the checksums. The two halves are taken seconds apart, not atomically: re-upload any source that isn't `ready` after a restore. Tested by a full drill: ingest, back up, `down -v` (all volumes deleted), restore into a fresh stack, then log in and get the same cited answers.
+
 ## Before you deploy anywhere public
 
 This started as a local, single-user project; multi-user auth (below) closed the

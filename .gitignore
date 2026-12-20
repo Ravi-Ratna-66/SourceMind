@@ -66,3 +66,6 @@ eval/.work/
 eval/cache/
 eval/corpus/files/
 .worktrees/
+
+# Backups written by the prod stack's backup service (docker-compose.prod.yml)
+backups/

@@ -1,0 +1,5 @@
+# Files executed or parsed inside Linux containers must keep LF endings,
+# even in a Windows checkout (core.autocrlf would otherwise make them CRLF).
+*.sh       text eol=lf
+Caddyfile  text eol=lf
+*.conf     text eol=lf
