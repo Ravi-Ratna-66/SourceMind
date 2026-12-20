@@ -73,10 +73,17 @@ async def reset_stores(backend: Path) -> None:
         await admin.execute(f'CREATE DATABASE "{EVAL_DB}"')
     finally:
         await admin.close()
-    schema = (backend.parent / "scripts" / "init_db.sql").read_text(encoding="utf-8")
     conn = await asyncpg.connect(dsn)
     try:
-        await conn.execute(schema)
+        try:
+            # The selected backend's own migrations (backend/migrations/).
+            from db.migrations import apply_migrations
+        except ImportError:
+            # An older checkout (e.g. a v1-as-shipped worktree) predates
+            # migrations and still has the one-shot schema file.
+            await conn.execute((backend.parent / "scripts" / "init_db.sql").read_text(encoding="utf-8"))
+        else:
+            await apply_migrations(conn)
     finally:
         await conn.close()
 

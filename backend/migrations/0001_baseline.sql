@@ -1,5 +1,10 @@
--- SourceMind PostgreSQL schema
--- Run once on first startup (auto-mounted into Docker Postgres init dir)
+-- 0001 baseline: the whole SourceMind schema as of the switch to migrations.
+--
+-- Applied automatically by db/migrations.py on backend startup. Written to be
+-- idempotent (IF NOT EXISTS everywhere) so databases created earlier from
+-- scripts/init_db.sql -- including ones that predate a later column -- converge
+-- on this schema instead of failing. NEVER edit this file once it has shipped:
+-- add a new numbered migration instead (the runner refuses an edited one).
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
@@ -27,6 +32,9 @@ CREATE TABLE IF NOT EXISTS sources (
     error_message TEXT,
     created_at    TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Databases created before multi-user auth have no user_id column yet.
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_sources_status ON sources(status);
 CREATE INDEX IF NOT EXISTS idx_sources_user ON sources(user_id);

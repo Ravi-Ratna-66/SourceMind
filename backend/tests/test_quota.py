@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
@@ -16,6 +15,7 @@ import pytest
 from fastapi import HTTPException
 
 from config import settings
+from db.migrations import apply_migrations
 from core import quota
 from db.postgres import (
     Database,
@@ -111,7 +111,6 @@ def test_next_reset_is_the_following_utc_midnight():
 # -- the real SQL ----------------------------------------------------------------
 
 TEST_DB = "sourcemind_test_quota"
-SCHEMA_PATH = Path(__file__).resolve().parents[2] / "scripts" / "init_db.sql"
 
 
 @pytest.fixture(scope="module")
@@ -129,7 +128,7 @@ def db():
             await admin.close()
         conn = await asyncpg.connect(f"{base}/{TEST_DB}")
         try:
-            await conn.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+            await apply_migrations(conn)
         finally:
             await conn.close()
 

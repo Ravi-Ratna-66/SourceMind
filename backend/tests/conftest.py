@@ -78,7 +78,8 @@ def live(tmp_path_factory):
             await admin.close()
         conn = await asyncpg.connect(f"{base}/{TEST_DB}")
         try:
-            await conn.execute((BACKEND.parent / "scripts" / "init_db.sql").read_text(encoding="utf-8"))
+            from db.migrations import apply_migrations
+            await apply_migrations(conn)
         finally:
             await conn.close()
 

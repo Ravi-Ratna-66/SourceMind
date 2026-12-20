@@ -115,7 +115,7 @@ New `backend/tests/` (pytest, httpx, a fake LLM so tests are free and determinis
 | [rag_engine.py](backend/core/rag_engine.py) `retrieve()` | Merge the per-variant lists with `reciprocal_rank_fusion` (reuse it from `hybrid_search.py`) instead of max-score re-sorting. |
 | [bm25_index.py](backend/core/bm25_index.py) | Cache the BM25 index per source in memory and invalidate it on ingest or delete. |
 | [ingest.py](backend/api/routes/ingest.py), [audio.py](backend/utils/audio.py) | New `utils/url_safety.py`: https only, exact host allow-list, DNS resolution that blocks private, loopback and link-local addresses, re-checked after redirects. Sanitize filenames (`uuid + safe ext`), check PDF magic bytes, cap size and page count. Remove `nocheckcertificate`. |
-| [chat.py](backend/api/routes/chat.py), [global_chat.py](backend/api/routes/global_chat.py) | Switch to POST with a `conversation_id`; load history on the server. Add a `conversations` table in `scripts/init_db.sql`. |
+| [chat.py](backend/api/routes/chat.py), [global_chat.py](backend/api/routes/global_chat.py) | Switch to POST with a `conversation_id`; load history on the server. Add a `conversations` table in a new `backend/migrations/` file. |
 | [main.py](backend/main.py) lifespan | On startup, mark stale `processing` sources as `failed`. |
 | Logging | Replace `print` with `logging`, structured as JSON. |
 | [evaluator.py](backend/core/evaluator.py) | Sample random chunks, not `ORDER BY chunk_index`, and label the output as a "synthetic self-check" in the API and UI. |

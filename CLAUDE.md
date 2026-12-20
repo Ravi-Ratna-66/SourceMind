@@ -15,7 +15,7 @@ The two databases run in Docker; the backend and frontend run directly on the ho
 ```bash
 # Databases (start once; they persist across restarts)
 docker start sourcemind-postgres sourcemind-qdrant   # if already created
-# First-time creation + schema: see README.md "Local Development" and scripts/init_db.sql
+# First-time creation: see README.md "Local Development". The schema needs no manual step.
 
 # Backend (from backend/, venv activated)
 python -m uvicorn main:app --reload --port 8000
@@ -80,6 +80,8 @@ Key structural facts:
 Two layers, both checked inside the routes: `core/ratelimit.py` (in-memory, per process, stops bursts) and `core/quota.py` (daily per-user + global caps in the Postgres `usage_daily` table, survives restarts). Call `quota.consume(user, bucket)` **after** a request is validated (404/409 shouldn't cost quota) but **before** expensive work — for uploads that means before reading the file. Any new LLM-spending route needs both. Route tests that hit these routes must stub `quota.consume` (see `tests/test_security.py`), or they'll try to reach Postgres. `SIGNUP_MODE` (open | invite | closed) gates `/api/auth/register`; invite with an empty code fails closed.
 
 ### Data layer
+
+- **Schema = `backend/migrations/NNNN_description.sql`**, applied by `db/migrations.py` on every backend startup (main.py lifespan; also `python -m db.migrations` from `backend/`). To change the schema, **add a new numbered file — never edit a shipped one** (the runner stores checksums and refuses to start on an edited migration, or on a DB that has migrations the code doesn't). Each file runs in its own transaction; prefer `IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`. Test DBs and the eval DB are built with `apply_migrations()` too, so a new migration is exercised by the test suite automatically. There is no `scripts/init_db.sql` anymore (only old checkouts, which `eval/run_eval.py` still supports).
 
 - `db/postgres.py` — a thin async `Database` classmethod wrapper over an asyncpg pool, plus typed helper functions (`create_source`, `insert_parent_chunks`, `fetch_bm25_corpus`, `insert_eval_result`, etc.). All raw SQL; no ORM despite SQLAlchemy being in requirements. NaN floats are scrubbed to `None` in several places because RAGAS can emit NaN.
 - `db/qdrant.py` — `QdrantStore` singleton; `_ensure_collection` auto-creates the collection + `source_id`/`source_type` payload indexes on startup. Deletes cascade in Postgres (FK `ON DELETE CASCADE`) and are mirrored in Qdrant via `delete_by_source`.

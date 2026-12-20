@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.routes import auth, chat, evaluate, global_chat, ingest, sources, usage
 from config import settings
 from core import job_queue
+from db.migrations import apply_migrations
 from db.postgres import Database, requeue_stuck_ingest_jobs
 from db.qdrant import QdrantStore
 
@@ -18,6 +19,10 @@ async def lifespan(app: FastAPI):
     # Startup
     print("[lifespan] connecting to Postgres...")
     await Database.connect()
+    async with Database.pool().acquire() as conn:
+        applied = await apply_migrations(conn)
+    print(f"[lifespan] applied migrations: {', '.join(applied)}" if applied
+          else "[lifespan] schema is up to date")
     requeued = await requeue_stuck_ingest_jobs()
     if requeued:
         print(f"[lifespan] requeued {requeued} ingestion job(s) interrupted by the last restart")

@@ -164,8 +164,8 @@ docker run -d --name sourcemind-postgres -e POSTGRES_USER=sourcemind \
   -p 5432:5432 postgres:16-alpine
 docker run -d --name sourcemind-qdrant -p 6333:6333 qdrant/qdrant
 
-# 2. Schema (once)
-docker exec -i sourcemind-postgres psql -U sourcemind -d sourcemind < scripts/init_db.sql
+# 2. Schema: nothing to do -- the backend applies backend/migrations/ on startup
+#    (or run `python -m db.migrations` from backend/ yourself).
 
 # 3. Backend  (.env must live in backend/)
 cd backend
@@ -252,14 +252,14 @@ sourcemind/
 │   │   ├── embedder.py            bm25_index.py       hybrid_search.py
 │   │   ├── rag_engine.py          agent_router.py     evaluator.py
 │   │   └── llm_providers.py       source_tools.py     # provider selection · MCP tool layer
-│   ├── db/                   # postgres.py · qdrant.py
+│   ├── db/                   # postgres.py · qdrant.py · migrations.py (runner)
+│   ├── migrations/           # numbered schema migrations, applied on startup
 │   ├── utils/                # audio.py · streaming.py · url_safety.py
 │   ├── tests/                # pytest: citations, retrieval, security, providers, isolation, MCP
 │   └── requirements.txt
 ├── eval/                     # benchmark harness: corpus manifest, question pipeline, runner, scorer
 ├── docs/                     # roadmap · decisions · progress · evaluation method · demo script
 ├── frontend/src/             # pages · components · hooks · api client
-├── scripts/init_db.sql
 └── docker-compose.yml
 ```
 
@@ -333,6 +333,7 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 - **Chunk sizes are in characters**, not tokens.
 - **Ingestion runs through a durable Postgres-backed queue** (`ingest_jobs`, `backend/core/job_queue.py`), not a FastAPI `BackgroundTask`. A restart requeues any job still in flight instead of failing it. It's at-least-once, and re-runs are idempotent: each pipeline first clears any earlier attempt's chunks (Postgres + Qdrant), so a re-run after a crash never duplicates content, and a failure part-way leaves no orphaned chunks. The upload is deleted only once the job is recorded as done, and the post-ingest RAGAS check runs after that, so a crash during evaluation never re-ingests the source. One asyncio worker per process, not yet a separate worker process or horizontally scaled.
 - **The off-topic gate is partial, by measurement.** `RELEVANCE_MIN_SCORE=0.15` (MiniLM cosine of the question's best match) short-circuits about 45% of clearly off-topic questions asked of a single document, before any LLM call, and blocks none of the pilot's answerable questions (`eval/results/relevance_gate/calibration.json`, from `python -m eval.tools.relevance_calibration`). It can't go higher yet: follow-up questions are the lowest-scoring real ones (0.21) because retrieval doesn't see chat history. In global chat over many documents it catches almost nothing. Everything it lets through still gets the LLM's own "not found" abstention.
+- **Schema changes are versioned migrations** (`backend/migrations/NNNN_*.sql`, runner in `backend/db/migrations.py`), applied automatically on backend startup under a Postgres advisory lock, each in its own transaction. An applied migration is checksummed and must never be edited; the backend refuses to start if one was, or if the database is newer than the code.
 - **Daily quotas live in Postgres** (`usage_daily`, `backend/core/quota.py`): per user and globally, per UTC day, for chat, ingest and evaluate, so they survive restarts. The per-user check is atomic; the global cap is a soft cap that can overshoot by a few requests under heavy concurrency.
 - **Rate limiting is in-memory and per-process.** `core/ratelimit.py` caps chat/ingest/evaluate per user and auth per IP, but counters reset on restart and aren't shared across workers — fine for the single-process deployment this runs as today; a multi-worker deployment would need a shared backend (e.g. Redis) instead.
 - **The eval smoke gate isn't in CI yet.** A full run through the real pipeline (needs a `GROQ_API_KEY` secret) is still manual; CI runs lint, backend + eval unit tests, dataset validation and the frontend build.

@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import os
-from pathlib import Path
 
 import asyncpg
 import pytest
 
 from config import settings
+from db.migrations import apply_migrations
 from core import job_queue
 from db.postgres import (
     Database,
@@ -27,7 +27,6 @@ from db.postgres import (
 )
 
 TEST_DB = "sourcemind_test_jobs"
-SCHEMA_PATH = Path(__file__).resolve().parents[2] / "scripts" / "init_db.sql"
 
 
 @pytest.fixture(scope="module")
@@ -45,7 +44,7 @@ def db():
             await admin.close()
         conn = await asyncpg.connect(f"{base}/{TEST_DB}")
         try:
-            await conn.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+            await apply_migrations(conn)
         finally:
             await conn.close()
 
