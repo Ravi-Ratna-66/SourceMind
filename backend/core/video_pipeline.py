@@ -5,7 +5,8 @@ Audio source (YouTube/Drive URL via yt-dlp, or an uploaded video file via ffmpeg
 → Whisper transcription → segment-aware chunking → embed + Qdrant upsert +
 BM25 index → auto-title → status update.
 
-Designed to run as a FastAPI BackgroundTask.
+Run by the ingestion job queue (core/job_queue.py); safe to re-run for the
+same source -- it clears any earlier attempt's chunks first.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from config import settings
 from core.chunker import segment_chunk
 from core.embedder import embed_texts
 from core.rag_engine import get_fast_llm
+from core.source_index import clear_quietly, clear_source_index
 from db.postgres import insert_bm25_rows, update_source_status
 from db.qdrant import QdrantStore
 from utils.audio import download_audio_from_url, extract_audio_from_file
@@ -124,6 +126,9 @@ async def _transcribe_and_index(
     sample = " ".join(c.content for c in chunks[:3])
     title = await _generate_title(sample, fallback_title=fallback_title)
 
+    # A re-run (job requeued after a crash) starts from a clean slate.
+    await clear_source_index(source_id)
+
     texts = [c.content for c in chunks]
     embeddings = await asyncio.to_thread(embed_texts, texts)
     payloads = [
@@ -170,6 +175,7 @@ async def ingest_video(source_id: UUID, video_url: str, user_id: UUID | None = N
         )
     except Exception as e:
         print(f"[ingest_video] FAILED for source_id={source_id}: {e}")
+        await clear_quietly(source_id, "ingest_video")
         await update_source_status(source_id, status="failed", error_message=str(e))
     finally:
         _cleanup(wav_path)
@@ -191,7 +197,8 @@ async def ingest_video_file(
         )
     except Exception as e:
         print(f"[ingest_video_file] FAILED for source_id={source_id}: {e}")
+        await clear_quietly(source_id, "ingest_video_file")
         await update_source_status(source_id, status="failed", error_message=str(e))
     finally:
-        _cleanup(wav_path)
-        _cleanup(video_path)  # remove the uploaded original once processed
+        _cleanup(wav_path)  # intermediate audio only; the uploaded original is
+        # removed by the job queue once the job is recorded as done

@@ -13,12 +13,14 @@ restart resumes the same job instead of failing it.
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 from uuid import UUID
 
 from config import settings
 from core.document_pipeline import ingest_document
 from core.evaluator import evaluate_source
+from core.source_index import clear_quietly
 from core.video_pipeline import ingest_video, ingest_video_file
 from db.postgres import (
     claim_next_ingest_job,
@@ -56,13 +58,34 @@ async def _run_job(job: dict[str, Any]) -> None:
     else:
         raise ValueError(f"Unknown ingest job type: {job_type}")
 
-    # Each pipeline above catches its own exceptions and sets the source's
-    # status itself; only run eval if ingestion actually reached 'ready'.
+
+def _remove_upload(job: dict[str, Any]) -> None:
+    """Delete the job's uploaded file, if any. Only called once the job is
+    finished for good (done, or given up): until then a requeued run still
+    needs it."""
+    path = job["payload"].get("pdf_path") or job["payload"].get("video_path")
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except OSError as e:
+        print(f"[job_queue] could not remove upload {path}: {e}")
+
+
+async def _auto_evaluate(source_id: UUID) -> None:
+    """The post-ingest RAGAS self-check. Runs after the job is marked done, so
+    a crash or failure here never causes the whole source to be re-ingested --
+    the worst case is a missing evaluation, which the user can re-trigger."""
     if not settings.AUTO_EVAL_AFTER_INGEST:
         return
+    # Each pipeline catches its own exceptions and sets the source's status
+    # itself; only evaluate if ingestion actually reached 'ready'.
     src = await get_source(source_id)
-    if src and src.get("status") == "ready":
+    if not (src and src.get("status") == "ready"):
+        return
+    try:
         await evaluate_source(source_id)
+    except Exception as e:
+        print(f"[job_queue] auto-evaluation failed for source {source_id}: {e}")
 
 
 async def _worker_loop() -> None:
@@ -76,7 +99,9 @@ async def _worker_loop() -> None:
             msg = f"Ingestion crashed the server {MAX_ATTEMPTS} times; please re-upload."
             print(f"[job_queue] job {job['id']} ({job['job_type']}) exceeded {MAX_ATTEMPTS} attempts, giving up")
             await fail_ingest_job(job["id"], msg)
+            await clear_quietly(job["source_id"], "job_queue")  # the crashed attempts' partial chunks
             await update_source_status(job["source_id"], status="failed", error_message=msg)
+            _remove_upload(job)
             continue
 
         try:
@@ -88,6 +113,10 @@ async def _worker_loop() -> None:
             # attempts cap above) decides whether this job runs again.
             print(f"[job_queue] job {job['id']} ({job['job_type']}) failed: {e}")
             await fail_ingest_job(job["id"], str(e))
+            continue
+
+        _remove_upload(job)
+        await _auto_evaluate(job["source_id"])
 
 
 def start_worker() -> None:

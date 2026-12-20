@@ -7,6 +7,7 @@ embeddings or an LLM -- the document/video pipelines are monkeypatched.
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import asyncpg
@@ -186,12 +187,21 @@ def fast_pipelines(monkeypatch):
         calls["video_file"].append((source_id, video_path, filename, user_id))
 
     async def fake_evaluate_source(source_id):
+        # Record the job's status at eval time: it must already be 'done'.
+        row = await Database.fetchrow("SELECT status FROM ingest_jobs WHERE source_id = $1", source_id)
         calls["eval"].append(source_id)
+        calls.setdefault("job_status_at_eval", []).append(row["status"])
+        if calls.get("eval_raises"):
+            raise RuntimeError("judge LLM unavailable")
+
+    async def fake_clear_quietly(source_id, who):
+        calls.setdefault("cleared", []).append(source_id)
 
     monkeypatch.setattr(job_queue, "ingest_document", fake_ingest_document)
     monkeypatch.setattr(job_queue, "ingest_video", fake_ingest_video)
     monkeypatch.setattr(job_queue, "ingest_video_file", fake_ingest_video_file)
     monkeypatch.setattr(job_queue, "evaluate_source", fake_evaluate_source)
+    monkeypatch.setattr(job_queue, "clear_quietly", fake_clear_quietly)
     monkeypatch.setattr(job_queue, "POLL_INTERVAL_S", 0.01)
     return calls
 
@@ -242,3 +252,61 @@ def test_worker_gives_up_after_max_attempts_without_running_the_pipeline(db, fas
     row = db.run(Database.fetchrow("SELECT status FROM ingest_jobs WHERE id = $1", job_id))
     assert row["status"] == "failed"
     assert db.run(get_source(source_id))["status"] == "failed"
+
+
+def test_eval_runs_only_after_the_job_is_marked_done(db, fast_pipelines):
+    # So a crash during the (slow, LLM-heavy) evaluation can never requeue and
+    # re-ingest the whole source.
+    source_id = _new_source(db)
+    db.run(enqueue_ingest_job(source_id, None, "document", {"pdf_path": "a", "filename": "a"}))
+    db.run(_run_worker_briefly())
+    assert fast_pipelines["job_status_at_eval"] == ["done"]
+
+
+def test_an_eval_failure_does_not_fail_the_job_or_the_source(db, fast_pipelines):
+    fast_pipelines["eval_raises"] = True
+    source_id = _new_source(db)
+    job_id = db.run(enqueue_ingest_job(source_id, None, "document", {"pdf_path": "a", "filename": "a"}))
+    db.run(_run_worker_briefly())
+    row = db.run(Database.fetchrow("SELECT status FROM ingest_jobs WHERE id = $1", job_id))
+    assert row["status"] == "done"
+    assert db.run(get_source(source_id))["status"] == "ready"
+
+
+def test_auto_eval_can_be_switched_off(db, fast_pipelines, monkeypatch):
+    monkeypatch.setattr(settings, "AUTO_EVAL_AFTER_INGEST", False)
+    source_id = _new_source(db)
+    db.run(enqueue_ingest_job(source_id, None, "document", {"pdf_path": "a", "filename": "a"}))
+    db.run(_run_worker_briefly())
+    assert fast_pipelines["eval"] == []
+
+
+def test_giving_up_clears_the_crashed_attempts_partial_chunks(db, fast_pipelines):
+    source_id = _new_source(db)
+    db.run(enqueue_ingest_job(source_id, None, "document", {"pdf_path": "a", "filename": "a"}))
+    for _ in range(job_queue.MAX_ATTEMPTS + 1):
+        db.run(claim_next_ingest_job())
+        db.run(requeue_stuck_ingest_jobs())
+    db.run(_run_worker_briefly())
+    assert fast_pipelines["cleared"] == [source_id]
+
+
+def test_upload_is_kept_until_the_job_is_done_then_removed(db, fast_pipelines, tmp_path):
+    pdf = tmp_path / "upload.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    seen = []
+
+    async def check_file_still_there(source_id, pdf_path, filename, user_id=None):
+        seen.append(os.path.exists(pdf_path))  # the pipeline must still find its input
+
+    job_queue_ingest = job_queue.ingest_document
+    job_queue.ingest_document = check_file_still_there
+    try:
+        source_id = _new_source(db)
+        db.run(enqueue_ingest_job(source_id, None, "document",
+                                  {"pdf_path": str(pdf), "filename": "upload.pdf"}))
+        db.run(_run_worker_briefly())
+    finally:
+        job_queue.ingest_document = job_queue_ingest
+    assert seen == [True]
+    assert not pdf.exists()

@@ -4,12 +4,12 @@ Document ingestion pipeline.
 PDF → PyMuPDF text extraction → hierarchical chunking (parents to Postgres,
 children to Qdrant) → BM25 index → auto-title via Groq → status update.
 
-Designed to run as a FastAPI BackgroundTask.
+Run by the ingestion job queue (core/job_queue.py); safe to re-run for the
+same source -- it clears any earlier attempt's chunks first.
 """
 from __future__ import annotations
 
 import asyncio
-import os
 from uuid import UUID
 
 import fitz  # pymupdf
@@ -19,6 +19,7 @@ from config import settings
 from core.chunker import hierarchical_chunk
 from core.embedder import embed_texts
 from core.rag_engine import get_fast_llm
+from core.source_index import clear_quietly, clear_source_index
 from db.postgres import (
     insert_bm25_rows,
     insert_parent_chunks,
@@ -123,6 +124,10 @@ async def ingest_document(
         if not children:
             raise ValueError("Chunking produced no children.")
 
+        # 2b. A re-run (job requeued after a crash) starts from a clean slate
+        # instead of adding a second copy of every chunk.
+        await clear_source_index(source_id)
+
         # 3. Insert parents into Postgres, get UUIDs
         parent_id_map = await insert_parent_chunks(
             source_id,
@@ -184,11 +189,8 @@ async def ingest_document(
 
     except Exception as e:
         print(f"[ingest_document] FAILED for source_id={source_id}: {e}")
+        await clear_quietly(source_id, "ingest_document")
         await update_source_status(source_id, status="failed", error_message=str(e))
-    finally:
-        # Clean up uploaded PDF
-        try:
-            if pdf_path and os.path.exists(pdf_path):
-                os.remove(pdf_path)
-        except Exception:
-            pass
+    # The uploaded PDF is NOT deleted here: the job queue removes it only once
+    # the job is recorded as done, so a crash before that point can re-run the
+    # job with its input still on disk (see core/job_queue.py).

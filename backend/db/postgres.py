@@ -291,6 +291,15 @@ async def delete_source(source_id: UUID, user_id: UUID | None = None) -> None:
         )
 
 
+async def delete_source_chunks(source_id: UUID) -> None:
+    """Remove a source's parent chunks and BM25 rows (not the source itself),
+    in one transaction. See core/source_index.py."""
+    async with Database.pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM bm25_index WHERE source_id = $1", source_id)
+            await conn.execute("DELETE FROM parent_chunks WHERE source_id = $1", source_id)
+
+
 async def insert_parent_chunks(source_id: UUID, parents: list[dict[str, Any]]) -> dict[int, UUID]:
     """
     Inserts parent chunks. Returns mapping from chunk_index -> parent UUID.
