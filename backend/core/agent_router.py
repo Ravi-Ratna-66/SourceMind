@@ -24,6 +24,8 @@ queue, yielding the same event dicts the API layer expects:
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional, TypedDict
@@ -38,6 +40,8 @@ from core.rag_engine import (
     retrieve,
     stream_grounded_answer,
 )
+
+log = logging.getLogger(__name__)
 
 
 REWRITE_PROMPT = """\
@@ -61,7 +65,7 @@ async def rewrite_query(question: str) -> str | None:
         text = text.strip().splitlines()[0].strip() if text.strip() else ""
         return text[:300] or None
     except Exception as e:
-        print(f"[rewrite_query] failed: {e}")
+        log.warning(f"query rewrite failed: {e}")
         return None
 
 
@@ -148,7 +152,7 @@ async def classify_query(question: str) -> str:
             if qt in ("simple", "comparative", "multi_hop"):
                 return qt
     except Exception as e:
-        print(f"[classify_query] failed, defaulting to simple: {e}")
+        log.warning(f"query classification failed, defaulting to simple: {e}")
     return "simple"
 
 
@@ -173,7 +177,7 @@ async def decompose_comparative(question: str) -> list[str]:
         subs = [ln for ln in lines if len(ln) > 5][:2]
         return subs if len(subs) == 2 else [question, question]
     except Exception as e:
-        print(f"[decompose_comparative] failed: {e}")
+        log.warning(f"comparative decomposition failed: {e}")
         return [question, question]
 
 
@@ -275,7 +279,7 @@ async def multi_hop_node(state: QueryState) -> dict[str, Any]:
             interm_resp = await fast.ainvoke(interm_prompt)
             intermediate = interm_resp.content if hasattr(interm_resp, "content") else str(interm_resp)
         except Exception as e:
-            print(f"[multi_hop_intermediate] failed: {e}")
+            log.warning(f"multi-hop intermediate answer failed: {e}")
             await emit({"type": "warning", "value": {"degraded": ["multi_hop_intermediate"]}})
 
     # Step 2: follow-up query
@@ -375,7 +379,7 @@ async def route_and_stream(
             await GRAPH.ainvoke(state)
             await queue.put({"type": "done", "value": None})
         except Exception as e:
-            print(f"[route_and_stream] graph run failed: {e}")
+            log.error(f"graph run failed: {e}", exc_info=True)
             await queue.put({"type": "error", "value": user_facing_error(e)})
             await queue.put({"type": "done", "value": None})
         finally:

@@ -1,6 +1,8 @@
 """Per-source chat — SSE streaming."""
 from __future__ import annotations
 
+import logging
+
 import json
 from typing import Optional
 from uuid import UUID
@@ -15,6 +17,8 @@ from core.auth import get_current_user
 from core.ratelimit import rate_limit
 from db.postgres import get_source, insert_chat_message
 from utils.streaming import SSE_HEADERS, event_stream
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -50,7 +54,7 @@ async def chat_stream(
     try:
         await insert_chat_message(source_id, "user", question)
     except Exception as e:
-        print(f"[chat] failed to persist user message: {e}")
+        log.warning(f"failed to persist user message: {e}")
 
     # Capture the streamed answer so we can persist it after the stream finishes
     answer_buffer: list[str] = []
@@ -66,7 +70,7 @@ async def chat_stream(
             try:
                 await insert_chat_message(source_id, "assistant", full)
             except Exception as e:
-                print(f"[chat] failed to persist assistant message: {e}")
+                log.warning(f"failed to persist assistant message: {e}")
 
     return StreamingResponse(
         event_stream(event_generator()),

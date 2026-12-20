@@ -389,6 +389,22 @@ open internet:
    worker/process, put a shared backend (e.g. Redis) behind it first, since
    each process currently counts independently.
 
+## Logs
+
+The backend and the worker log to stdout. Locally that's readable text; the prod stack sets `LOG_FORMAT=json`, one JSON object per line, ready for whatever log service your cloud has (CloudWatch, Cloud Logging, Loki…). Every line carries the context of the work it belongs to:
+
+- **HTTP requests**: a `request_id` (nginx generates it and passes it on as `X-Request-ID`; it's also returned to the browser in the response header) and, once logged in, the `user_id`. Each request writes one access line with method, path, status and `duration_ms`.
+- **Ingestion jobs**: `job_id` and `source_id`, on every line from the pipeline, the heartbeat and the auto-evaluation.
+
+Query strings are never logged, by the backend or by nginx: the chat stream carries the user's question and conversation history in its URL. Container logs are rotated (10 MB × 5 files per service), so they can't fill the disk.
+
+```bash
+# everything one request did (the id is in the response's X-Request-ID header)
+docker compose -f docker-compose.prod.yml logs backend | grep <request_id>
+# errors only
+docker compose -f docker-compose.prod.yml logs backend worker | grep '"level": "ERROR"'
+```
+
 ## Roadmap
 
 Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth · a production (non-dev) Docker Compose file · a durable ingestion job queue.

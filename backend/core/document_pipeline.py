@@ -9,6 +9,8 @@ same source -- it clears any earlier attempt's chunks first.
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 from uuid import UUID
 
@@ -26,6 +28,8 @@ from db.postgres import (
     update_source_status,
 )
 from db.qdrant import QdrantStore
+
+log = logging.getLogger(__name__)
 
 
 # -- Translation (chat is English-only; translate non-English PDFs at ingest) ---
@@ -51,7 +55,7 @@ async def _translate_page_to_english(text: str) -> str:
         out = (resp.content if hasattr(resp, "content") else str(resp)).strip()
         return out or text
     except Exception as e:
-        print(f"[ingest_document] page translate failed, keeping original: {e}")
+        log.warning(f"page translate failed, keeping original: {e}")
         return text
 
 
@@ -63,7 +67,7 @@ async def _maybe_translate_pages(pages: list[dict]) -> list[dict]:
     lang = _detect_language(pages)
     if lang == "en":
         return pages
-    print(f"[ingest_document] detected language '{lang}' — translating {len(pages)} pages to English")
+    log.info(f"detected language '{lang}' — translating {len(pages)} pages to English")
 
     sem = asyncio.Semaphore(4)
 
@@ -87,7 +91,7 @@ async def _generate_title(sample_text: str, filename: str) -> str:
         title = title.strip('"').strip("'")
         return title[:200] or filename
     except Exception as e:
-        print(f"[ingest_document] title gen failed: {e}")
+        log.warning(f"title gen failed: {e}")
         return filename
 
 
@@ -188,7 +192,7 @@ async def ingest_document(
         # (we let the route layer schedule eval to avoid coupling)
 
     except Exception as e:
-        print(f"[ingest_document] FAILED for source_id={source_id}: {e}")
+        log.error(f"FAILED for source_id={source_id}: {e}", exc_info=True)
         await clear_quietly(source_id, "ingest_document")
         await update_source_status(source_id, status="failed", error_message=str(e))
     # The uploaded PDF is NOT deleted here: the job queue removes it only once

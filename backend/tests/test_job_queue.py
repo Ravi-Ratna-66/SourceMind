@@ -400,3 +400,34 @@ def test_graceful_stop_releases_the_job_without_charging_an_attempt(db, slow_pip
     row = _job_row(db, job_id)
     assert row["status"] == "pending"       # back in the queue immediately, no lease wait
     assert row["attempts"] == 0             # a deploy isn't a crash
+
+
+def test_every_log_line_of_a_job_carries_its_job_and_source_ids(db, fast_pipelines, monkeypatch):
+    """bind() in the worker loop tags lines from the pipeline AND the auto-eval."""
+    import logging
+
+    from core.logging_setup import current_context
+
+    seen = []
+    pipeline_log = logging.getLogger("core.document_pipeline")
+
+    async def pipeline(source_id, pdf_path, filename, user_id=None):
+        pipeline_log.info("chunking")
+        seen.append(("pipeline", current_context()))
+        from db.postgres import update_source_status
+        await update_source_status(source_id, status="ready")
+
+    async def evaluate(source_id):
+        seen.append(("eval", current_context()))
+
+    monkeypatch.setattr(job_queue, "ingest_document", pipeline)
+    monkeypatch.setattr(job_queue, "evaluate_source", evaluate)
+    source_id = _new_source(db)
+    job_id = db.run(enqueue_ingest_job(source_id, None, "document", {"pdf_path": "a", "filename": "a"}))
+
+    db.run(_run_worker_briefly())
+
+    assert [where for where, _ in seen] == ["pipeline", "eval"]
+    for _, ctx in seen:
+        assert ctx == {"job_id": str(job_id), "source_id": str(source_id)}
+    assert current_context() == {}  # nothing left bound after the job

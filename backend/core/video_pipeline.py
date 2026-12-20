@@ -10,6 +10,8 @@ same source -- it clears any earlier attempt's chunks first.
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import os
 from functools import lru_cache
@@ -27,14 +29,16 @@ from db.postgres import insert_bm25_rows, update_source_status
 from db.qdrant import QdrantStore
 from utils.audio import download_audio_from_url, extract_audio_from_file
 
+log = logging.getLogger(__name__)
+
 
 @lru_cache(maxsize=1)
 def _whisper_model() -> WhisperModel:
     device = "cuda" if settings.EMBEDDING_DEVICE == "cuda" else "cpu"
     compute_type = "float16" if device == "cuda" else "int8"
-    print(f"[whisper] loading faster-whisper model: {settings.WHISPER_MODEL} ({device}/{compute_type})")
+    log.info(f"loading faster-whisper model: {settings.WHISPER_MODEL} ({device}/{compute_type})")
     m = WhisperModel(settings.WHISPER_MODEL, device=device, compute_type=compute_type)
-    print("[whisper] loaded.")
+    log.info("whisper model loaded")
     return m
 
 
@@ -59,19 +63,16 @@ def transcribe_audio(wav_path: str) -> list[dict]:
         vad_parameters={"min_silence_duration_ms": 500},
     )
     total = float(getattr(info, "duration", 0.0)) or 0.0
-    print(
-        f"[whisper] {task} ~{int(total)}s of audio "
-        f"(detected lang={getattr(info, 'language', '?')})"
-    )
+    log.info(f"whisper {task}: ~{int(total)}s of audio (detected lang={getattr(info, 'language', '?')})")
 
     out: list[dict] = []
     next_mark = 0.10
     for s in segments:
         out.append({"text": s.text or "", "start": float(s.start or 0.0), "end": float(s.end or 0.0)})
         if total and s.end and (s.end / total) >= next_mark:
-            print(f"[whisper] ~{int(100 * s.end / total)}% ({int(s.end)}/{int(total)}s)")
+            log.info(f"transcription ~{int(100 * s.end / total)}% ({int(s.end)}/{int(total)}s)")
             next_mark += 0.10
-    print(f"[whisper] done — {len(out)} segments")
+    log.info(f"transcription done: {len(out)} segments")
     return out
 
 
@@ -88,7 +89,7 @@ async def _generate_title(sample_text: str, fallback_title: str) -> str:
         title = title.strip('"').strip("'")
         return title[:200] or fallback_title
     except Exception as e:
-        print(f"[ingest_video] title gen failed: {e}")
+        log.warning(f"title gen failed: {e}")
         return fallback_title
 
 
@@ -174,7 +175,7 @@ async def ingest_video(source_id: UUID, video_url: str, user_id: UUID | None = N
             user_id,
         )
     except Exception as e:
-        print(f"[ingest_video] FAILED for source_id={source_id}: {e}")
+        log.error(f"FAILED for source_id={source_id}: {e}", exc_info=True)
         await clear_quietly(source_id, "ingest_video")
         await update_source_status(source_id, status="failed", error_message=str(e))
     finally:
@@ -196,7 +197,7 @@ async def ingest_video_file(
             user_id,
         )
     except Exception as e:
-        print(f"[ingest_video_file] FAILED for source_id={source_id}: {e}")
+        log.error(f"FAILED for source_id={source_id}: {e}", exc_info=True)
         await clear_quietly(source_id, "ingest_video_file")
         await update_source_status(source_id, status="failed", error_message=str(e))
     finally:

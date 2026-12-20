@@ -15,6 +15,7 @@ import jwt
 from fastapi import HTTPException, Request
 
 from config import settings
+from core.logging_setup import annotate
 
 
 def hash_password(password: str) -> str:
@@ -54,4 +55,5 @@ def get_current_user(request: Request) -> UUID:
     user_id = decode_access_token(token) if token else None
     if user_id is None:
         raise HTTPException(status_code=401, detail="Not authenticated.")
+    annotate(user_id=str(user_id))  # every later log line of this request carries it
     return user_id

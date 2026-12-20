@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     # silently come from a different model.
     LLM_PROVIDER: str = "groq"
 
+    # Logging (core/logging_setup.py). "json" = one JSON object per line, for a
+    # log shipper (the prod stack sets it); "text" = readable lines for dev.
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: Literal["text", "json"] = "text"
+
     # Groq
     GROQ_API_KEY: str = ""
     # Extra Groq keys (comma-separated), each with its own separate 200K-tokens/day

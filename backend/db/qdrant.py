@@ -1,6 +1,8 @@
 """Qdrant vector store wrapper."""
 from __future__ import annotations
 
+import logging
+
 import uuid
 from typing import Any, Optional
 from uuid import UUID
@@ -9,6 +11,8 @@ from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models as qm
 
 from config import settings
+
+log = logging.getLogger(__name__)
 
 
 class QdrantStore:
@@ -65,7 +69,7 @@ class QdrantStore:
                     field_schema=qm.PayloadSchemaType.KEYWORD,
                 )
         except Exception as e:
-            print(f"[qdrant] ensure_collection failed: {e}")
+            log.warning(f"ensure_collection failed: {e}")
 
     @classmethod
     async def upsert(

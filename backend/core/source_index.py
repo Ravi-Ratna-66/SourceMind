@@ -13,10 +13,14 @@ are idempotent, so if one fails, the next attempt simply clears again.
 """
 from __future__ import annotations
 
+import logging
+
 from uuid import UUID
 
 from db.postgres import delete_source_chunks
 from db.qdrant import QdrantStore
+
+log = logging.getLogger(__name__)
 
 
 async def clear_source_index(source_id: UUID) -> None:
@@ -29,4 +33,4 @@ async def clear_quietly(source_id: UUID, who: str) -> None:
     try:
         await clear_source_index(source_id)
     except Exception as e:
-        print(f"[{who}] cleanup after failure also failed for source_id={source_id}: {e}")
+        log.warning(f"cleanup after {who} failure also failed for source_id={source_id}: {e}")

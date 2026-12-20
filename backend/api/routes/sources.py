@@ -1,6 +1,8 @@
 """GET/DELETE sources."""
 from __future__ import annotations
 
+import logging
+
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +11,8 @@ from api.schemas import DeleteResponse, EvalResultModel, SourceDetail, SourceLis
 from core.auth import get_current_user
 from db.postgres import delete_source, get_eval_result, get_source, list_sources
 from db.qdrant import QdrantStore
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
 
@@ -40,5 +44,5 @@ async def delete_source_route(source_id: UUID, user: UUID = Depends(get_current_
     try:
         await QdrantStore.delete_by_source(source_id)
     except Exception as e:
-        print(f"[delete_source] Qdrant cleanup failed: {e}")
+        log.warning(f"Qdrant cleanup failed: {e}")
     return DeleteResponse(message="Source deleted successfully.")

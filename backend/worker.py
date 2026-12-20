@@ -10,22 +10,31 @@ core/job_queue.py).
 from __future__ import annotations
 
 import asyncio
+import logging
 import signal
 
-from core import job_queue
-from db.migrations import apply_migrations
-from db.postgres import Database
-from db.qdrant import QdrantStore
+from config import settings
+from core.logging_setup import configure_logging
+
+# Before the heavy imports (see main.py).
+configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
+
+from core import job_queue  # noqa: E402
+from db.migrations import apply_migrations  # noqa: E402
+from db.postgres import Database  # noqa: E402
+from db.qdrant import QdrantStore  # noqa: E402
+
+log = logging.getLogger("sourcemind.worker")
 
 
 async def main() -> None:
-    print("[worker] connecting to Postgres...")
+    log.info("connecting to Postgres")
     await Database.connect()
     async with Database.pool().acquire() as conn:
         applied = await apply_migrations(conn)  # advisory-locked: safe beside the API
     if applied:
-        print(f"[worker] applied migrations: {', '.join(applied)}")
-    print("[worker] connecting to Qdrant...")
+        log.info(f"applied migrations: {', '.join(applied)}")
+    log.info("connecting to Qdrant")
     await QdrantStore.connect()
 
     stop = asyncio.Event()
@@ -37,15 +46,15 @@ async def main() -> None:
             pass  # Windows: Ctrl+C still raises KeyboardInterrupt
 
     job_queue.start_worker()
-    print("[worker] ready -- waiting for ingestion jobs")
+    log.info("ready -- waiting for ingestion jobs")
     try:
         await stop.wait()
     finally:
-        print("[worker] shutting down...")
+        log.info("shutting down")
         await job_queue.stop_worker()  # releases an in-flight job back to the queue
         await QdrantStore.disconnect()
         await Database.disconnect()
-        print("[worker] stopped.")
+        log.info("stopped")
 
 
 if __name__ == "__main__":

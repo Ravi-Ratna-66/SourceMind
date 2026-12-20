@@ -18,6 +18,8 @@ On a graceful stop the worker releases its job straight back to 'pending'.
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import os
 from typing import Any
@@ -26,6 +28,7 @@ from uuid import UUID
 from config import settings
 from core.document_pipeline import ingest_document
 from core.evaluator import evaluate_source
+from core.logging_setup import bind
 from core.source_index import clear_quietly
 from core.video_pipeline import ingest_video, ingest_video_file
 from db.postgres import (
@@ -39,6 +42,8 @@ from db.postgres import (
     requeue_stuck_ingest_jobs,
     update_source_status,
 )
+
+log = logging.getLogger(__name__)
 
 POLL_INTERVAL_S = 2.0
 HEARTBEAT_INTERVAL_S = 30.0
@@ -73,7 +78,7 @@ async def _heartbeat(job_id: UUID) -> None:
         try:
             await heartbeat_ingest_job(job_id)
         except Exception as e:
-            print(f"[job_queue] heartbeat failed for job {job_id}: {e}")
+            log.warning(f"heartbeat failed for job {job_id}: {e}")
         _touch_alive()
 
 
@@ -81,9 +86,9 @@ async def _requeue_abandoned() -> None:
     try:
         n = await requeue_stuck_ingest_jobs(STALE_AFTER_S)
         if n:
-            print(f"[job_queue] requeued {n} ingestion job(s) whose worker stopped heartbeating")
+            log.info(f"requeued {n} ingestion job(s) whose worker stopped heartbeating")
     except Exception as e:
-        print(f"[job_queue] requeue check failed: {e}")
+        log.warning(f"requeue check failed: {e}")
 
 
 async def enqueue(source_id: UUID, user_id: UUID | None, job_type: str, payload: dict[str, Any]) -> UUID:
@@ -114,7 +119,7 @@ def _remove_upload(job: dict[str, Any]) -> None:
         if path and os.path.exists(path):
             os.remove(path)
     except OSError as e:
-        print(f"[job_queue] could not remove upload {path}: {e}")
+        log.warning(f"could not remove upload {path}: {e}")
 
 
 async def _auto_evaluate(source_id: UUID) -> None:
@@ -131,7 +136,7 @@ async def _auto_evaluate(source_id: UUID) -> None:
     try:
         await evaluate_source(source_id)
     except Exception as e:
-        print(f"[job_queue] auto-evaluation failed for source {source_id}: {e}")
+        log.warning(f"auto-evaluation failed for source {source_id}: {e}")
 
 
 async def _worker_loop() -> None:
@@ -148,38 +153,47 @@ async def _worker_loop() -> None:
             await asyncio.sleep(POLL_INTERVAL_S)
             continue
 
-        if job["attempts"] > MAX_ATTEMPTS:
-            msg = f"Ingestion crashed the server {MAX_ATTEMPTS} times; please re-upload."
-            print(f"[job_queue] job {job['id']} ({job['job_type']}) exceeded {MAX_ATTEMPTS} attempts, giving up")
-            await fail_ingest_job(job["id"], msg)
-            await clear_quietly(job["source_id"], "job_queue")  # the crashed attempts' partial chunks
-            await update_source_status(job["source_id"], status="failed", error_message=msg)
-            _remove_upload(job)
-            continue
+        with bind(job_id=str(job["id"]), source_id=str(job["source_id"])):
+            await _handle_job(job)
 
-        beat = asyncio.create_task(_heartbeat(job["id"]))
-        try:
-            await _run_job(job)
-            await complete_ingest_job(job["id"])
-        except asyncio.CancelledError:
-            # Graceful stop (deploy/restart): hand the job straight back so the
-            # next worker resumes it now rather than after the lease expires.
-            # Safe because every pipeline is idempotent (core/source_index.py).
-            await asyncio.shield(release_ingest_job(job["id"]))
-            print(f"[job_queue] released job {job['id']} back to the queue on shutdown")
-            raise
-        except Exception as e:
-            # Unexpected -- the pipelines themselves don't raise. Leave the
-            # source's own status alone; requeue_stuck_ingest_jobs() (or the
-            # attempts cap above) decides whether this job runs again.
-            print(f"[job_queue] job {job['id']} ({job['job_type']}) failed: {e}")
-            await fail_ingest_job(job["id"], str(e))
-            continue
-        finally:
-            beat.cancel()
 
+async def _handle_job(job: dict[str, Any]) -> None:
+    """One claimed job. Runs inside bind(job_id, source_id): every log line from
+    the pipelines, the heartbeat and the auto-eval carries both ids."""
+    if job["attempts"] > MAX_ATTEMPTS:
+        msg = f"Ingestion crashed the server {MAX_ATTEMPTS} times; please re-upload."
+        log.warning(f"job ({job['job_type']}) exceeded {MAX_ATTEMPTS} attempts, giving up")
+        await fail_ingest_job(job["id"], msg)
+        await clear_quietly(job["source_id"], "job_queue")  # the crashed attempts' partial chunks
+        await update_source_status(job["source_id"], status="failed", error_message=msg)
         _remove_upload(job)
-        await _auto_evaluate(job["source_id"])
+        return
+
+    log.info(f"starting {job['job_type']} job (attempt {job['attempts']})")
+    beat = asyncio.create_task(_heartbeat(job["id"]))
+    try:
+        await _run_job(job)
+        await complete_ingest_job(job["id"])
+    except asyncio.CancelledError:
+        # Graceful stop (deploy/restart): hand the job straight back so the
+        # next worker resumes it now rather than after the lease expires.
+        # Safe because every pipeline is idempotent (core/source_index.py).
+        await asyncio.shield(release_ingest_job(job["id"]))
+        log.info("released job back to the queue on shutdown")
+        raise
+    except Exception as e:
+        # Unexpected -- the pipelines themselves don't raise. Leave the
+        # source's own status alone; requeue_stuck_ingest_jobs() (or the
+        # attempts cap above) decides whether this job runs again.
+        log.error(f"job ({job['job_type']}) failed: {e}", exc_info=True)
+        await fail_ingest_job(job["id"], str(e))
+        return
+    finally:
+        beat.cancel()
+
+    log.info("job done")
+    _remove_upload(job)
+    await _auto_evaluate(job["source_id"])
 
 
 def start_worker() -> None:

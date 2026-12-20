@@ -1,6 +1,8 @@
 """HuggingFace embedding wrapper (sentence-transformers all-MiniLM-L6-v2)."""
 from __future__ import annotations
 
+import logging
+
 import threading
 import time
 from functools import lru_cache
@@ -8,6 +10,8 @@ from functools import lru_cache
 from sentence_transformers import SentenceTransformer
 
 from config import settings
+
+log = logging.getLogger(__name__)
 
 
 _LOAD_LOCK = threading.Lock()
@@ -23,7 +27,7 @@ def get_embedder() -> SentenceTransformer:
 
 @lru_cache(maxsize=1)
 def _load_embedder() -> SentenceTransformer:
-    print(f"[embedder] loading model: {settings.EMBEDDING_MODEL} on {settings.EMBEDDING_DEVICE}")
+    log.info(f"loading model: {settings.EMBEDDING_MODEL} on {settings.EMBEDDING_DEVICE}")
     # On a cold cache (first run on a fresh machine/CI runner) this is a HuggingFace
     # Hub download; a transient network blip can leave a partial snapshot (e.g. a
     # missing 1_Pooling/config.json) that raises here. Retrying re-runs the whole
@@ -32,11 +36,11 @@ def _load_embedder() -> SentenceTransformer:
     for attempt in range(1, _LOAD_RETRIES + 1):
         try:
             model = SentenceTransformer(settings.EMBEDDING_MODEL, device=settings.EMBEDDING_DEVICE)
-            print("[embedder] model loaded.")
+            log.info("model loaded.")
             return model
         except Exception as e:
             last_exc = e
-            print(f"[embedder] load attempt {attempt}/{_LOAD_RETRIES} failed: {e}")
+            log.warning(f"load attempt {attempt}/{_LOAD_RETRIES} failed: {e}")
             if attempt < _LOAD_RETRIES:
                 time.sleep(2 * attempt)
     assert last_exc is not None

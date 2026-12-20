@@ -9,6 +9,8 @@ For a newly ingested source:
 """
 from __future__ import annotations
 
+import logging
+
 import json
 import math
 from typing import Any
@@ -23,6 +25,8 @@ from core.rag_engine import (
 )
 from db.postgres import Database, insert_eval_result
 from ragas.run_config import RunConfig
+
+log = logging.getLogger(__name__)
 
 
 # -- QA generation ---------------------------------------------------------
@@ -85,13 +89,13 @@ async def generate_qa_pairs(source_id: UUID, n: int) -> list[dict[str, str]]:
     start = text.find("[")
     end = text.rfind("]")
     if start == -1 or end == -1:
-        print("[ragas] QA generation returned no JSON array")
+        log.warning("QA generation returned no JSON array")
         return []
 
     try:
         pairs = json.loads(text[start : end + 1])
     except Exception as e:
-        print(f"[ragas] JSON parse failed: {e}")
+        log.warning(f"JSON parse failed: {e}")
         return []
 
     cleaned = []
@@ -122,7 +126,7 @@ async def run_rag_on_qa(source_id: UUID, qa_pairs: list[dict[str, str]]) -> list
                 "contexts": contexts[:6],
             })
         except Exception as e:
-            print(f"[ragas] RAG run failed for question '{q[:50]}...': {e}")
+            log.warning(f"RAG run failed for question '{q[:50]}...': {e}")
             continue
     return records
 
@@ -146,7 +150,7 @@ def _build_ragas_llm():
         )
     else:
         from langchain_groq import ChatGroq
-        print("[ragas] MISTRAL_API_KEY not set — falling back to Groq 8B evaluator")
+        log.warning("MISTRAL_API_KEY not set — falling back to Groq 8B evaluator")
         chat = ChatGroq(
             model=settings.GROQ_MODEL_FAST,
             api_key=settings.GROQ_API_KEY,
@@ -181,7 +185,7 @@ async def score_with_ragas(records: list[dict[str, Any]]) -> dict[str, float]:
             faithfulness,
         )
     except ImportError as e:
-        print(f"[ragas] import failed: {e}")
+        log.warning(f"ragas import failed: {e}")
         return {}
 
     ds = Dataset.from_list([
@@ -223,7 +227,7 @@ async def score_with_ragas(records: list[dict[str, Any]]) -> dict[str, float]:
             "context_precision": float(df["context_precision"].mean()) if "context_precision" in df else None,
         }
     except Exception as e:
-        print(f"[ragas] evaluation failed: {e}")
+        log.warning(f"evaluation failed: {e}")
         return {}
 
 
@@ -237,7 +241,7 @@ async def evaluate_source(source_id: UUID) -> dict[str, Any]:
     try:
         pairs = await generate_qa_pairs(source_id, n=settings.RAGAS_NUM_QUESTIONS)
         if not pairs:
-            print(f"[ragas] no QA pairs generated for {source_id}, skipping eval")
+            log.warning(f"no QA pairs generated for {source_id}, skipping eval")
             return {}
 
         records = await run_rag_on_qa(source_id, pairs)
@@ -265,8 +269,8 @@ async def evaluate_source(source_id: UUID) -> dict[str, Any]:
             "eval_questions": eval_questions,
         }
         await insert_eval_result(source_id, result)
-        print(f"[ragas] eval done for {source_id}, overall={overall}")
+        log.info(f"eval done for {source_id}, overall={overall}")
         return result
     except Exception as e:
-        print(f"[ragas] evaluate_source FAILED for {source_id}: {e}")
+        log.error(f"evaluate_source FAILED for {source_id}: {e}", exc_info=True)
         return {}

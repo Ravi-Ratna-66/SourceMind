@@ -117,7 +117,7 @@ New `backend/tests/` (pytest, httpx, a fake LLM so tests are free and determinis
 | [ingest.py](backend/api/routes/ingest.py), [audio.py](backend/utils/audio.py) | New `utils/url_safety.py`: https only, exact host allow-list, DNS resolution that blocks private, loopback and link-local addresses, re-checked after redirects. Sanitize filenames (`uuid + safe ext`), check PDF magic bytes, cap size and page count. Remove `nocheckcertificate`. |
 | [chat.py](backend/api/routes/chat.py), [global_chat.py](backend/api/routes/global_chat.py) | Switch to POST with a `conversation_id`; load history on the server. Add a `conversations` table in a new `backend/migrations/` file. |
 | [main.py](backend/main.py) lifespan | On startup, mark stale `processing` sources as `failed`. |
-| Logging | Replace `print` with `logging`, structured as JSON. |
+| Logging | ✅ Done: `core/logging_setup.py`. JSON lines in prod with a request id (+ user id) per request and job/source ids per ingestion job; one access line per request without the query string; Docker log rotation. |
 | [evaluator.py](backend/core/evaluator.py) | Sample random chunks, not `ORDER BY chunk_index`, and label the output as a "synthetic self-check" in the API and UI. |
 
 Run the harness to get the **"fixed baseline"** numbers. ✦ **First resume checkpoint.**

@@ -13,6 +13,8 @@ Pipeline:
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import re
 from typing import Any, AsyncIterator
@@ -26,6 +28,8 @@ from core.hybrid_search import hybrid_search, reciprocal_rank_fusion
 from core.llm_providers import make_llm_with_fallback
 from db.postgres import fetch_parent_chunks
 from db.qdrant import QdrantStore
+
+log = logging.getLogger(__name__)
 
 
 # -- LLM clients -----------------------------------------------------------
@@ -72,7 +76,7 @@ async def generate_multi_queries(question: str) -> list[str] | None:
         lines = [ln.strip(" -•").strip() for ln in text.splitlines() if ln.strip()]
         return [ln for ln in lines if len(ln) > 5][:3]
     except Exception as e:
-        print(f"[multi_query] failed: {e}")
+        log.warning(f"multi-query expansion failed: {e}")
         return None
 
 
@@ -83,7 +87,7 @@ async def generate_hyde(question: str) -> str | None:
         resp = await llm.ainvoke(HYDE_PROMPT.format(question=question))
         return resp.content if hasattr(resp, "content") else str(resp)
     except Exception as e:
-        print(f"[hyde] failed: {e}")
+        log.warning(f"HyDE generation failed: {e}")
         return None
 
 

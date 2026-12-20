@@ -14,9 +14,18 @@
 #   cp .env.example .env   # fill in real secrets; see .env.example
 #   docker compose -f docker-compose.prod.yml up --build -d
 
+# Docker keeps container logs forever by default (json-file, no limit), which
+# eventually fills the disk. Every service rotates at 10 MB x 5 files.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
 
   postgres:
+    logging: *default-logging
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-sourcemind}
@@ -33,6 +42,7 @@ services:
     restart: unless-stopped
 
   qdrant:
+    logging: *default-logging
     image: qdrant/qdrant:latest
     volumes:
       - qdrant_data:/qdrant/storage
@@ -45,6 +55,7 @@ services:
     restart: unless-stopped
 
   backend:
+    logging: *default-logging
     build: ./backend
     env_file: .env
     environment: &backend-env
@@ -54,6 +65,8 @@ services:
       QDRANT_URL: http://qdrant:6333
       # Ingestion runs in the separate `worker` service below, not in the API.
       RUN_INGEST_WORKER: "false"
+      # One JSON object per line (request/job ids included) for a log shipper.
+      LOG_FORMAT: json
     # Trust X-Forwarded-For/-Proto only from the private Docker network (nginx,
     # Caddy), so per-IP rate limits see the real client and the session cookie
     # is marked Secure over HTTPS. Not published: reached only via nginx.
@@ -77,6 +90,7 @@ services:
     restart: unless-stopped
 
   worker:
+    logging: *default-logging
     # Ingestion (PDF extraction, Whisper, embedding, RAGAS) in its own process,
     # so CPU-heavy jobs never slow down chat. Same image as the backend. Jobs
     # are leased (heartbeat), so the API and the worker restart independently;
@@ -107,6 +121,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    logging: *default-logging
     build:
       context: ./frontend
       dockerfile: Dockerfile.prod
@@ -122,6 +137,7 @@ services:
     restart: unless-stopped
 
   backup:
+    logging: *default-logging
     # Postgres dump + Qdrant snapshot every BACKUP_INTERVAL_HOURS into
     # ${BACKUP_DIR:-./backups}/<UTC timestamp>/, pruned after BACKUP_KEEP_DAYS.
     # Copy that folder OFF this machine (see README "Backups"): a backup on the
@@ -144,6 +160,7 @@ services:
     restart: unless-stopped
 
   caddy:
+    logging: *default-logging
     image: caddy:2-alpine
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
