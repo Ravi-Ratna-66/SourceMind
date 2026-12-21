@@ -398,7 +398,7 @@ The backend and the worker log to stdout. Locally that's readable text; the prod
 - **HTTP requests**: a `request_id` (nginx generates it and passes it on as `X-Request-ID`; it's also returned to the browser in the response header) and, once logged in, the `user_id`. Each request writes one access line with method, path, status and `duration_ms`.
 - **Ingestion jobs**: `job_id` and `source_id`, on every line from the pipeline, the heartbeat and the auto-evaluation.
 
-Query strings are never logged, by the backend or by nginx: the chat stream carries the user's question and conversation history in its URL. Container logs are rotated (10 MB × 5 files per service), so they can't fill the disk.
+Query strings are never logged, by the backend or by nginx: the chat stream carries the user's question and conversation history in its URL. Container logs are rotated (10 MB × 5 files per service), so they can't fill the disk. On AWS they can go to **CloudWatch Logs** instead, searchable with Logs Insights ([docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md#6-logs-in-cloudwatch)).
 
 ```bash
 # everything one request did (the id is in the response's X-Request-ID header)

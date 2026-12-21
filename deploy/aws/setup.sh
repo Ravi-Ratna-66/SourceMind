@@ -113,6 +113,7 @@ fi
 
 # The off-site backup's bucket lives in the instance's region (docs/DEPLOY_AWS.md).
 [ -n "$(get_env BACKUP_S3_REGION)" ] || set_env BACKUP_S3_REGION "$REGION"
+[ -n "$(get_env CLOUDWATCH_REGION)" ] || set_env CLOUDWATCH_REGION "$REGION"
 
 # --- 5. LLM key ---------------------------------------------------------------
 if [ -z "$(get_env GROQ_API_KEY)" ]; then
@@ -124,6 +125,12 @@ if [ -z "$(get_env GROQ_API_KEY)" ]; then
 fi
 
 # --- 6. start ---------------------------------------------------------------
+# Container logs to CloudWatch (deploy/aws/cloudwatch.yml) once a log group is
+# configured -- docs/DEPLOY_AWS.md, section 6.
+if [ -n "$(get_env CLOUDWATCH_LOG_GROUP)" ]; then
+  COMPOSE="$COMPOSE -f deploy/aws/cloudwatch.yml"
+  say "Container logs go to CloudWatch log group $(get_env CLOUDWATCH_LOG_GROUP)"
+fi
 say "Building and starting the stack (the first build takes ~10-15 minutes)"
 $DOCKER_SUDO $COMPOSE up -d --build
 

@@ -1,0 +1,58 @@
+# Overlay for docker-compose.prod.yml: ship every container's logs to
+# CloudWatch Logs instead of local json-file rotation. Used by
+# deploy/aws/setup.sh when CLOUDWATCH_LOG_GROUP is set in .env:
+#
+#   docker compose -f docker-compose.prod.yml -f deploy/aws/cloudwatch.yml up -d
+#
+# Docker's awslogs driver runs in the Docker daemon on the host, so it gets
+# credentials from the EC2 instance's IAM role (docs/DEPLOY_AWS.md, section 6):
+# the role needs logs:CreateLogStream + logs:PutLogEvents on the log group,
+# which is created beforehand with a retention period (the driver isn't
+# allowed to create it, so retention can't silently become "never expire").
+#
+# - One log stream per service (backend, worker, caddy, ...) in one group.
+#   The backend and worker already write one JSON object per line
+#   (LOG_FORMAT=json), which CloudWatch Logs Insights parses into fields.
+# - mode non-blocking: if CloudWatch is unreachable, lines are buffered (4 MB)
+#   and then dropped -- the app never stalls waiting to write a log line.
+# - `docker compose logs` still works on the server: Docker keeps a local
+#   copy for non-local drivers ("dual logging").
+
+x-cloudwatch: &cloudwatch
+  driver: awslogs
+  options: &cloudwatch-options
+    awslogs-group: ${CLOUDWATCH_LOG_GROUP:?set CLOUDWATCH_LOG_GROUP in .env}
+    awslogs-region: ${CLOUDWATCH_REGION:?set CLOUDWATCH_REGION in .env}
+    awslogs-create-group: "false"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+services:
+  postgres:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: postgres}
+  qdrant:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: qdrant}
+  backend:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: backend}
+  worker:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: worker}
+  frontend:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: frontend}
+  backup:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: backup}
+  caddy:
+    logging: !override
+      <<: *cloudwatch
+      options: {<<: *cloudwatch-options, awslogs-stream: caddy}

@@ -146,7 +146,91 @@ docker compose -f docker-compose.prod.yml exec backup aws s3 rm s3://<bucket>/so
 console (you, unlike the server, can read it) into `~/SourceMind/backups/` on
 the server, then follow README → Backups → restore.
 
-## 6. Tear down
+## 6. Logs in CloudWatch
+
+Every container's output goes to one CloudWatch log group, one stream per
+service (`backend`, `worker`, `caddy`, ...). The backend and worker write JSON
+lines with `request_id`, `user_id`, `job_id` and `source_id`, so CloudWatch Logs
+Insights can filter and group on those fields. Shipping is done by Docker's
+`awslogs` driver ([`deploy/aws/cloudwatch.yml`](../deploy/aws/cloudwatch.yml))
+with the instance role, no keys; it's non-blocking, so a CloudWatch outage
+drops log lines instead of stalling the app. `docker compose logs` keeps
+working on the server.
+
+Cost: well inside CloudWatch's free 5 GB/month of ingestion at this app's
+volume; 7-day retention keeps storage near zero.
+
+### a. Log group (CloudWatch console, same region)
+
+**CloudWatch → Logs → Log groups → Create log group**: name `/sourcemind`,
+**Retention: 1 week** → Create. (Create it yourself, with retention: the
+driver isn't allowed to, so logs can never pile up forever by accident.)
+
+### b. Permission (IAM console)
+
+**Policies → Create policy → JSON**, with your region and account id:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "WriteSourceMindLogs",
+    "Effect": "Allow",
+    "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+    "Resource": "arn:aws:logs:ap-south-1:<your account id>:log-group:/sourcemind:*"
+  }]
+}
+```
+
+Name it `SourceMindWriteLogs`. Then **Roles → `sourcemind-ec2` → Add
+permissions → Attach policies** → tick `SourceMindWriteLogs` → Add. (Write-only
+again: the server can't read or delete its own logs.)
+
+### c. Turn it on (on the server)
+
+```bash
+cd ~/SourceMind && git pull
+nano .env                  # set CLOUDWATCH_LOG_GROUP=/sourcemind
+bash deploy/aws/setup.sh   # fills CLOUDWATCH_REGION, recreates the containers
+```
+
+The script prints `Container logs go to CloudWatch log group /sourcemind`.
+From then on, always apply changes with `setup.sh`: a hand-typed
+`docker compose -f docker-compose.prod.yml up` leaves the overlay out and
+switches back to local logs (`ps`, `logs` and `exec` are fine by hand).
+
+**If containers won't start** with `failed to initialize logging driver`
+(missing permission, wrong group name or region), go back to local logs:
+empty `CLOUDWATCH_LOG_GROUP` in `.env` and re-run `setup.sh`. Then fix the
+policy or group and try again.
+
+### d. Use it
+
+**CloudWatch → Logs → Log groups → `/sourcemind`** shows a stream per
+service. **Logs Insights** (select `/sourcemind`, paste a query, **Run query**):
+
+Every error in the selected time range:
+```
+fields @timestamp, @logStream, logger, msg
+| filter level = "ERROR"
+| sort @timestamp desc
+```
+
+Everything one request did (the id is in the response's `X-Request-ID` header):
+```
+fields @timestamp, @logStream, logger, msg
+| filter request_id = "<request id>"
+| sort @timestamp asc
+```
+
+Slowest API endpoints:
+```
+filter ispresent(duration_ms)
+| stats count(*) as requests, avg(duration_ms) as avg_ms, max(duration_ms) as max_ms by path
+| sort avg_ms desc
+```
+
+## 7. Tear down
 
 EC2 → Instance state → **Terminate** deletes the instance and its disk, including
 all data. Download a backup first if you want one (`./backups/` on the server,
