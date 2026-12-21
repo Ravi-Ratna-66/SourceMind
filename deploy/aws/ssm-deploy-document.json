@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Deploy one SourceMind commit that passed CI: fast-forward ~/SourceMind to it, then run deploy/aws/setup.sh unattended. The only command GitHub Actions may run on the instance (docs/DEPLOY_AWS.md, section 7).",
+  "parameters": {
+    "commit": {
+      "type": "String",
+      "description": "Full 40-character SHA of the commit to deploy.",
+      "allowedPattern": "^[0-9a-f]{40}$"
+    }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "deploy",
+      "inputs": {
+        "timeoutSeconds": "1800",
+        "runCommand": [
+          "set -eu",
+          "sudo -u ubuntu -H bash -c 'set -eu; cd ~/SourceMind; git fetch --quiet origin main; git merge --ff-only {{ commit }}; echo \"deploying $(git rev-parse --short HEAD)\"; SETUP_SKIP_PULL=1 bash deploy/aws/setup.sh'"
+        ]
+      }
+    }
+  ]
+}

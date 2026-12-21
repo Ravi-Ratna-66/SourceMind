@@ -357,7 +357,7 @@ docker compose -f docker-compose.prod.yml start backend
 
 ## Before you deploy anywhere public
 
-**Step-by-step AWS guide** (one EC2 instance, free HTTPS hostname, no domain needed): [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md), with the setup script [deploy/aws/setup.sh](deploy/aws/setup.sh).
+**Step-by-step AWS guide**: [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md). One EC2 instance set up by [deploy/aws/setup.sh](deploy/aws/setup.sh), free HTTPS hostname (no domain needed), off-site backups to S3 and logs to CloudWatch through the instance's IAM role, and continuous deployment: every green CI run on `main` is deployed by GitHub Actions through AWS Systems Manager, signed in with OIDC (no SSH, no stored AWS keys).
 
 This started as a local, single-user project; multi-user auth (below) closed the
 biggest gap, but a few things still need attention before putting it on the

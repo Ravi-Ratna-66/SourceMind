@@ -1,0 +1,109 @@
+# Continuous deployment to the EC2 instance (docs/DEPLOY_AWS.md, section 7).
+#
+# Runs after the CI workflow succeeds for a push to main, and deploys exactly
+# the commit CI tested. No SSH and no stored AWS keys:
+#   - GitHub signs in to AWS with OIDC: a short-lived token for this run,
+#     accepted only from this repo's `production` environment.
+#   - It asks AWS Systems Manager to run the `SourceMind-Deploy` document on
+#     the instance. The SSM agent there connects out to AWS, so no inbound
+#     port is opened. The AWS role may run that one document on that one
+#     instance and nothing else.
+# If the instance is stopped (normal between sessions), the deploy is skipped
+# with a notice instead of failing; run deploy/aws/setup.sh after starting it.
+#
+# Repository variables (Settings -> Secrets and variables -> Actions ->
+# Variables): AWS_DEPLOY_ROLE_ARN, AWS_REGION, EC2_INSTANCE_ID. Until they're
+# set, the job is skipped.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:   # "Run workflow" button: deploy the current main
+
+permissions:
+  id-token: write   # the OIDC token AWS exchanges for temporary credentials
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false   # never kill a deploy half-way; queue the next one
+
+jobs:
+  deploy:
+    # Only after a green CI run for a push to main in this repository (not a
+    # pull request, and not a fork's branch that happens to be called main).
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 40
+    env:
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+    steps:
+      - name: Sign in to AWS (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Is the instance running?
+        id: instance
+        run: |
+          read -r state ip < <(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].[State.Name, PublicIpAddress]' --output text)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "url=https://${ip//./-}.sslip.io" >> "$GITHUB_OUTPUT"
+          if [ "$state" != "running" ]; then
+            echo "::notice::Instance is $state -- skipping the deploy. Start it and run deploy/aws/setup.sh to bring it up to date."
+          fi
+
+      - name: Deploy ${{ env.COMMIT }} via SSM
+        if: steps.instance.outputs.state == 'running'
+        run: |
+          set -euo pipefail
+          cmd=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name SourceMind-Deploy \
+            --parameters "commit=$COMMIT" \
+            --comment "deploy ${COMMIT:0:12} (run ${{ github.run_id }})" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $cmd"
+
+          # Poll until done. Right after send-command the invocation may not
+          # exist yet, so errors there just mean "ask again".
+          status=Pending
+          for _ in $(seq 1 180); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+
+          echo "----- output (last 60 lines) -----"
+          aws ssm get-command-invocation --command-id "$cmd" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text | tail -n 60
+          echo "----- errors -----"
+          aws ssm get-command-invocation --command-id "$cmd" --instance-id "$INSTANCE_ID" \
+            --query StandardErrorContent --output text | tail -n 30
+          echo "SSM status: $status"
+          [ "$status" = "Success" ]
+
+      - name: Health check
+        if: steps.instance.outputs.state == 'running'
+        run: |
+          for _ in $(seq 1 12); do
+            if body=$(curl -fsS --max-time 10 "${{ steps.instance.outputs.url }}/health"); then
+              echo "$body"; exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::${{ steps.instance.outputs.url }}/health did not answer"
+          exit 1

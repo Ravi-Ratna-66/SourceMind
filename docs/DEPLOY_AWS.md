@@ -230,7 +230,111 @@ filter ispresent(duration_ms)
 | sort avg_ms desc
 ```
 
-## 7. Tear down
+## 7. Continuous deployment (GitHub Actions → SSM)
+
+After CI passes for a push to `main`, [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)
+deploys exactly that commit to the instance and checks `/health`.
+
+- **No SSH from GitHub.** GitHub's runners have thousands of changing IPs, so
+  SSH-based deploys need port 22 open to the world. Instead the workflow asks
+  **AWS Systems Manager** to run a command; the SSM agent on the instance
+  connects *out* to AWS, so no inbound port is opened.
+- **No AWS keys in GitHub.** The workflow signs in with **OIDC**: AWS trusts
+  short-lived tokens that GitHub issues for this repo's `production`
+  environment, and nothing else.
+- **Least privilege.** GitHub's role can run exactly one command document,
+  [`SourceMind-Deploy`](../deploy/aws/ssm-deploy-document.json), on exactly
+  one instance. Its only parameter is a commit SHA, constrained to 40 hex
+  characters, so even a hijacked workflow can't run arbitrary commands.
+- If the instance is **stopped**, the deploy is skipped with a notice. After
+  starting it, run `setup.sh` by hand as usual (that also updates the code).
+- The repo is public, so deploy logs are public: `setup.sh` never prints
+  the invite code without a terminal.
+
+All free: SSM Run Command and IAM/OIDC cost nothing.
+
+### a. Let SSM manage the instance
+
+1. IAM → **Roles → `sourcemind-ec2` → Add permissions → Attach policies** →
+   tick **`AmazonSSMManagedInstanceCore`** (AWS-managed) → Add.
+2. **Systems Manager → Fleet Manager** (same region): within ~5 minutes the
+   instance should be listed as a managed node, **Online**. If not, on the
+   server: `sudo snap restart amazon-ssm-agent`.
+
+### b. The deploy command document
+
+**Systems Manager → Documents → Create document → Command or Session**:
+name **`SourceMind-Deploy`**, content **JSON**, paste
+[`deploy/aws/ssm-deploy-document.json`](../deploy/aws/ssm-deploy-document.json) → Create document.
+
+### c. Trust GitHub (IAM → Identity providers → Add provider)
+
+**OpenID Connect**, provider URL `https://token.actions.githubusercontent.com`,
+audience `sts.amazonaws.com` → Add provider.
+
+### d. The deploy role
+
+1. **Policies → Create policy → JSON** (your region, account id, instance id):
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "RunTheDeployDocumentOnOurInstanceOnly",
+         "Effect": "Allow",
+         "Action": "ssm:SendCommand",
+         "Resource": [
+           "arn:aws:ec2:<region>:<account id>:instance/<instance id>",
+           "arn:aws:ssm:<region>:<account id>:document/SourceMind-Deploy"
+         ]
+       },
+       {
+         "Sid": "ReadResultsAndInstanceState",
+         "Effect": "Allow",
+         "Action": ["ssm:GetCommandInvocation", "ec2:DescribeInstances"],
+         "Resource": "*"
+       }
+     ]
+   }
+   ```
+   Name it `SourceMindGitHubDeploy`.
+2. **Roles → Create role → Custom trust policy**, paste:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Principal": {"Federated": "arn:aws:iam::<account id>:oidc-provider/token.actions.githubusercontent.com"},
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+         "StringEquals": {
+           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+           "token.actions.githubusercontent.com:sub": "repo:<github user>/<repo>:environment:production"
+         }
+       }
+     }]
+   }
+   ```
+   → Next → attach `SourceMindGitHubDeploy` → name **`sourcemind-github-deploy`** → Create role.
+   Copy its **ARN** from the role's page.
+
+### e. Tell the workflow (GitHub repo → Settings → Secrets and variables → Actions → **Variables**)
+
+| Name | Value |
+|---|---|
+| `AWS_DEPLOY_ROLE_ARN` | the role ARN from d |
+| `AWS_REGION` | e.g. `ap-south-1` |
+| `EC2_INSTANCE_ID` | e.g. `i-0123…` (EC2 → Instances) |
+
+Variables, not secrets: none of these grant access by themselves.
+
+### f. Try it
+
+With the instance running: GitHub → **Actions → Deploy → Run workflow**.
+The log shows the SSM command, the tail of `setup.sh`'s output, and the
+`/health` answer. From then on every green CI run on `main` deploys itself.
+
+## 8. Tear down
 
 EC2 → Instance state → **Terminate** deletes the instance and its disk, including
 all data. Download a backup first if you want one (`./backups/` on the server,

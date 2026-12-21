@@ -18,6 +18,12 @@
 #
 # Secrets are generated here and stay in ~/SourceMind/.env on the server
 # (chmod 600). Nothing is sent anywhere.
+#
+# Unattended runs (the GitHub Actions deploy, via SSM -- docs/DEPLOY_AWS.md
+# section 7) set SETUP_SKIP_PULL=1, because the caller has already checked
+# out the exact commit CI tested. With no terminal attached the script never
+# prompts, and never prints the invite code: deploy output ends up in GitHub
+# Actions logs, which are public for a public repo.
 set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/Ravi-Ratna-66/SourceMind.git}"
@@ -59,7 +65,9 @@ fi
 if docker info >/dev/null 2>&1; then DOCKER_SUDO=""; else DOCKER_SUDO="sudo"; fi
 
 # --- 3. code ----------------------------------------------------------------
-if [ -d "$APP_DIR/.git" ]; then
+if [ -d "$APP_DIR/.git" ] && [ "${SETUP_SKIP_PULL:-0}" = "1" ]; then
+  say "Using the checked-out commit $(git -C "$APP_DIR" rev-parse --short HEAD) (SETUP_SKIP_PULL=1)"
+elif [ -d "$APP_DIR/.git" ]; then
   say "Updating $APP_DIR"
   git -C "$APP_DIR" pull --ff-only
 else
@@ -117,6 +125,7 @@ fi
 
 # --- 5. LLM key ---------------------------------------------------------------
 if [ -z "$(get_env GROQ_API_KEY)" ]; then
+  [ -t 0 ] || { echo "GROQ_API_KEY is missing from .env -- run this script once by hand to enter it." >&2; exit 1; }
   say "Paste your Groq API key (input is hidden), then press Enter"
   read -rs GROQ_KEY; echo
   [ -n "$GROQ_KEY" ] || { echo "No key given -- re-run this script when you have one." >&2; exit 1; }
@@ -135,18 +144,31 @@ say "Building and starting the stack (the first build takes ~10-15 minutes)"
 $DOCKER_SUDO $COMPOSE up -d --build
 
 say "Waiting for the backend to become healthy"
+healthy=0
 for _ in $(seq 1 60); do
-  if $DOCKER_SUDO $COMPOSE ps backend --format '{{.Status}}' | grep -q healthy; then break; fi
+  # "(healthy)", not just "healthy": "unhealthy" contains it too.
+  if $DOCKER_SUDO $COMPOSE ps backend --format '{{.Status}}' | grep -q '(healthy)'; then healthy=1; break; fi
   sleep 5
 done
 $DOCKER_SUDO $COMPOSE ps --format 'table {{.Service}}\t{{.Status}}'
+if [ "$healthy" != 1 ]; then
+  echo "The backend did not become healthy within 5 minutes -- see: $COMPOSE logs backend" >&2
+  exit 1
+fi
+
+# Decided out here: inside $( ) stdout is always a pipe, so -t 1 would be false.
+if [ -t 1 ]; then
+  INVITE_LINE="Sign-up is invite-only. Your invite code:   $(get_env SIGNUP_INVITE_CODE)"
+else
+  INVITE_LINE="Sign-up is invite-only (the code is in .env; not printed without a terminal)."
+fi
 
 cat <<EOF
 
 SourceMind should now be live at:   https://$HOSTNAME_SSLIP
 (the HTTPS certificate is fetched on the first visit; give it a minute)
 
-Sign-up is invite-only. Your invite code:   $(get_env SIGNUP_INVITE_CODE)
+$INVITE_LINE
 
 Useful commands (run in $APP_DIR):
   $COMPOSE ps                      # status of every service
