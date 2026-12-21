@@ -357,6 +357,8 @@ docker compose -f docker-compose.prod.yml start backend
 
 ## Before you deploy anywhere public
 
+**Step-by-step AWS guide** (one EC2 instance, free HTTPS hostname, no domain needed): [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md), with the setup script [deploy/aws/setup.sh](deploy/aws/setup.sh).
+
 This started as a local, single-user project; multi-user auth (below) closed the
 biggest gap, but a few things still need attention before putting it on the
 open internet:
