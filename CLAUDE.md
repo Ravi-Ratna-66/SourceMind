@@ -77,7 +77,7 @@ Key structural facts:
 
 ### Backups (prod stack)
 
-`backup/` builds a small image (postgres:16-alpine + curl/jq) run as the `backup` service in `docker-compose.prod.yml`: `backup.sh` (pg_dump + Qdrant snapshot → `./backups/<ts>/`, skips an empty DB, prunes after `BACKUP_KEEP_DAYS`), `restore.sh`, `loop.sh`. Always restore with `docker compose run --rm --no-deps backup restore.sh …` while the backend is stopped. `.gitattributes` pins `*.sh` to LF; the Dockerfile also strips CRs, since a CRLF shell script fails inside the Linux container. Qdrant's snapshot upload is `POST …/snapshots/upload`, not PUT.
+`backup/` builds a small image (postgres:16-alpine + curl/jq) run as the `backup` service in `docker-compose.prod.yml`: `backup.sh` (pg_dump + Qdrant snapshot → `./backups/<ts>/`, skips an empty DB, prunes after `BACKUP_KEEP_DAYS`), `restore.sh`, `loop.sh`. Always restore with `docker compose run --rm --no-deps backup restore.sh …` while the backend is stopped. `.gitattributes` pins `*.sh` to LF; the Dockerfile also strips CRs, since a CRLF shell script fails inside the Linux container. Qdrant's snapshot upload is `POST …/snapshots/upload`, not PUT. `offsite.sh` copies each not-yet-uploaded backup to `s3://$BACKUP_S3_BUCKET/$BACKUP_S3_PREFIX<ts>/` (markers in `/backups/.offsite/`); `.last_success` is written only after it succeeds, and a failed upload stops `backup.sh` before local retention, so nothing un-copied is pruned. Credentials come from the EC2 instance role (needs IMDS hop limit 2); the role is put-only by design — keep `offsite.sh` free of list/read/delete calls. Compose passes the AWS vars through even when unset, and an empty `AWS_REGION` breaks the CLI, so `offsite.sh` unsets empty ones.
 
 ### Logging
 

@@ -342,7 +342,7 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 
 `docker-compose.prod.yml` runs a `backup` service: every `BACKUP_INTERVAL_HOURS` (default 24) it writes a Postgres dump **and** a Qdrant collection snapshot to `./backups/<UTC timestamp>/` (override with `BACKUP_DIR`), with a checksummed manifest, and prunes backups older than `BACKUP_KEEP_DAYS` (default 7). Both halves are needed: Qdrant holds the vectors and chunk metadata (pages, timestamps), which can't be rebuilt from Postgres. It never writes a backup of an empty database (so a stack brought back up empty after a disaster can't overwrite your newest real backup), and its healthcheck turns unhealthy if no backup has succeeded for 1.5 intervals.
 
-**Copy `./backups` off the server** (e.g. a nightly `rclone sync` / `aws s3 sync` to object storage). A backup on the same disk doesn't survive losing the machine.
+**Off-site copy:** set `BACKUP_S3_BUCKET` and each backup is also uploaded to S3, with credentials from the EC2 instance's IAM role (no keys on the server) and a put-only policy, so a compromised server can't delete the copies already there. A backup only counts as successful once it's off the machine; failed uploads are retried. Setup: [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md#5-off-site-backups-to-s3-iam-role-no-keys). Without a bucket, copy `./backups` off the server yourself: a backup on the same disk doesn't survive losing the machine.
 
 Restore (replaces the current data):
 

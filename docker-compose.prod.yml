@@ -140,7 +140,9 @@ services:
     logging: *default-logging
     # Postgres dump + Qdrant snapshot every BACKUP_INTERVAL_HOURS into
     # ${BACKUP_DIR:-./backups}/<UTC timestamp>/, pruned after BACKUP_KEEP_DAYS.
-    # Copy that folder OFF this machine (see README "Backups"): a backup on the
+    # With BACKUP_S3_BUCKET set, each backup is also copied to S3 (credentials
+    # from the EC2 instance's IAM role -- no keys here; see docs/DEPLOY_AWS.md).
+    # Without it, copy that folder off this machine yourself: a backup on the
     # same disk doesn't survive losing the server. Restore: backup/restore.sh.
     build: ./backup
     environment:
@@ -150,6 +152,14 @@ services:
       QDRANT_COLLECTION: ${QDRANT_COLLECTION:-sourcemind}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-sourcemind/}
+      BACKUP_S3_ENDPOINT_URL: ${BACKUP_S3_ENDPOINT_URL:-}
+      AWS_REGION: ${BACKUP_S3_REGION:-}
+      # For a non-AWS store (BACKUP_S3_ENDPOINT_URL); empty on EC2, where the
+      # instance role supplies credentials.
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
     depends_on:

@@ -62,8 +62,13 @@ JSON
 
 mv "$work" "/backups/$ts"
 trap - EXIT
-date +%s > /backups/.last_success
 echo "[backup] $ts: done ($(du -sh "/backups/$ts" | cut -f1))"
+
+# Off-site copy (S3) when BACKUP_S3_BUCKET is set. A backup only counts as a
+# success -- and keeps the healthcheck green -- once it's off this machine:
+# a backup on the same disk doesn't survive losing the server.
+offsite.sh
+date +%s > /backups/.last_success
 
 # Retention: delete complete backups older than KEEP_DAYS, and stale partials.
 find /backups -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mtime +"$KEEP_DAYS" -exec rm -rf {} +

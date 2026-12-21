@@ -73,7 +73,80 @@ free -h; df -h /                                               # memory and disk
   and data and only updates the hostname (Caddy fetches a certificate for it).
 - **Update to the latest code**: `bash ~/SourceMind/deploy/aws/setup.sh` (it runs `git pull` and rebuilds).
 
-## 5. Tear down
+## 5. Off-site backups to S3 (IAM role, no keys)
+
+The `backup` service writes a Postgres dump + Qdrant snapshot to `./backups/`
+daily. That's on the instance's own disk, so it's lost with the instance. With
+`BACKUP_S3_BUCKET` set, every backup is also copied to S3
+([`backup/offsite.sh`](../backup/offsite.sh)); a backup only counts as
+successful (healthcheck green) once it's there, and one that failed to upload
+is retried on the next run.
+
+**No access keys anywhere.** The instance gets an **IAM role**; the AWS CLI in
+the container fetches short-lived credentials for it from the instance
+metadata service. The role may only *put* objects under one prefix: it can't
+list, read, or delete, so even a fully compromised server can't destroy the
+backups already in S3. Versioning covers the remaining hole (overwriting a
+file under the same name): an overwrite becomes a new version and the old one
+stays. Cost: a few MB of storage, i.e. effectively $0.
+
+### a. Bucket (S3 console, same region as the instance)
+
+1. **Create bucket** → General purpose → name e.g. `sourcemind-backups-<your account id>` (names are global).
+2. Leave **Block all public access** ON. Set **Bucket Versioning: Enable**. Default encryption (SSE-S3) is fine. Create.
+3. Bucket → **Management → Create lifecycle rule**: name `expire-backups`, scope *all objects*, then tick
+   - *Expire current versions of objects*: **30** days
+   - *Permanently delete noncurrent versions*: **30** days
+   - *Delete expired object delete markers or incomplete multipart uploads*: incomplete uploads after **7** days
+
+### b. Policy + role (IAM console)
+
+1. **Policies → Create policy → JSON**, replacing the bucket name:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Sid": "PutBackupsOnly",
+       "Effect": "Allow",
+       "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
+       "Resource": "arn:aws:s3:::sourcemind-backups-<your account id>/sourcemind/*"
+     }]
+   }
+   ```
+   Name it `SourceMindBackupPutOnly`.
+2. **Roles → Create role** → Trusted entity *AWS service*, use case **EC2** → attach `SourceMindBackupPutOnly` → name `sourcemind-ec2`.
+
+### c. Attach it to the instance (EC2 console, instance selected)
+
+1. **Actions → Security → Modify IAM role** → `sourcemind-ec2` → Update.
+2. **Actions → Instance settings → Modify instance metadata options** → IMDSv2 **Required**, **Metadata response hop limit: 2** → Save.
+   The hop limit matters: a container is one network hop further from the
+   metadata service than the host, and with the default of 1 the CLI inside
+   the container can't get the role's credentials.
+
+### d. Turn it on (on the server)
+
+```bash
+cd ~/SourceMind && git pull
+nano .env        # set BACKUP_S3_BUCKET=sourcemind-backups-<your account id>
+bash deploy/aws/setup.sh                                   # fills BACKUP_S3_REGION, rebuilds
+docker compose -f docker-compose.prod.yml exec backup backup.sh   # one backup now
+```
+
+It should end with `off-site copy done`, and the files appear in the bucket
+under `sourcemind/<timestamp>/`. Then check the role really is put-only (both
+must fail with **AccessDenied**):
+
+```bash
+docker compose -f docker-compose.prod.yml exec backup aws s3 ls s3://<bucket>/sourcemind/
+docker compose -f docker-compose.prod.yml exec backup aws s3 rm s3://<bucket>/sourcemind/<timestamp>/manifest.json
+```
+
+**Restoring from S3**: download a `sourcemind/<timestamp>/` folder from the S3
+console (you, unlike the server, can read it) into `~/SourceMind/backups/` on
+the server, then follow README → Backups → restore.
+
+## 6. Tear down
 
 EC2 → Instance state → **Terminate** deletes the instance and its disk, including
 all data. Download a backup first if you want one (`./backups/` on the server,

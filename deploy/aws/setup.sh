@@ -83,6 +83,7 @@ get_env() { grep -E "^$1=" .env | head -1 | cut -d= -f2- | sed -E 's/[[:space:]]
 # Public IPv4 from the instance metadata service (IMDSv2).
 TOKEN=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
 PUBLIC_IP=$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+REGION=$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
 HOSTNAME_SSLIP="${PUBLIC_IP//./-}.sslip.io"
 
 if [ ! -f .env ]; then
@@ -109,6 +110,9 @@ if [ "$(get_env SITE_ADDRESS)" != "$HOSTNAME_SSLIP" ]; then
   set_env SITE_ADDRESS "$HOSTNAME_SSLIP"
   set_env BACKEND_CORS_ORIGINS "https://$HOSTNAME_SSLIP"
 fi
+
+# The off-site backup's bucket lives in the instance's region (docs/DEPLOY_AWS.md).
+[ -n "$(get_env BACKUP_S3_REGION)" ] || set_env BACKUP_S3_REGION "$REGION"
 
 # --- 5. LLM key ---------------------------------------------------------------
 if [ -z "$(get_env GROQ_API_KEY)" ]; then
