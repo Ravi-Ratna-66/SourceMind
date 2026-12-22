@@ -71,6 +71,11 @@ export default function SourceDetailPage() {
             </div>
           </div>
         </div>
+        {source.status === "failed" && source.error_message && (
+          <p className="mt-4 rounded-lg border border-coral/40 bg-coral-soft px-3 py-2 text-sm text-coral">
+            Processing failed: {source.error_message}
+          </p>
+        )}
       </motion.div>
 
       <motion.div
