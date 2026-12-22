@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 
 import asyncio
+import re
 from uuid import UUID
 
 import fitz  # pymupdf
@@ -95,13 +96,21 @@ async def _generate_title(sample_text: str, filename: str) -> str:
         return filename
 
 
+# Control characters other than tab/newline/CR. PDFs with equations often
+# contain NUL (\x00) glyphs, which PostgreSQL refuses to store in TEXT.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def clean_text(text: str) -> str:
+    return _CONTROL_CHARS.sub(" ", text)
+
+
 def extract_pdf_pages(pdf_path: str) -> list[dict]:
     """Extract text page-by-page from a PDF. Returns [{page_number, text}]."""
     pages = []
     with fitz.open(pdf_path) as doc:
         for i, page in enumerate(doc, start=1):
-            text = page.get_text("text") or ""
-            text = text.strip()
+            text = clean_text(page.get_text("text") or "").strip()
             if text:
                 pages.append({"page_number": i, "text": text})
     return pages
