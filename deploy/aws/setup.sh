@@ -157,11 +157,15 @@ if [ "$healthy" != 1 ]; then
 fi
 
 # Decided out here: inside $( ) stdout is always a pipe, so -t 1 would be false.
-if [ -t 1 ]; then
-  INVITE_LINE="Sign-up is invite-only. Your invite code:   $(get_env SIGNUP_INVITE_CODE)"
-else
-  INVITE_LINE="Sign-up is invite-only (the code is in .env; not printed without a terminal)."
-fi
+case "$(get_env SIGNUP_MODE)" in
+  open)   INVITE_LINE="Sign-up is open: anyone can register (daily quotas cap the cost)." ;;
+  closed) INVITE_LINE="Sign-up is closed: no new accounts." ;;
+  *) if [ -t 1 ]; then
+       INVITE_LINE="Sign-up is invite-only. Your invite code:   $(get_env SIGNUP_INVITE_CODE)"
+     else
+       INVITE_LINE="Sign-up is invite-only (the code is in .env; not printed without a terminal)."
+     fi ;;
+esac
 
 cat <<EOF
 
