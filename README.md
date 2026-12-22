@@ -1,12 +1,14 @@
 <div align="center">
 
-# 🧠 SourceMind
+# SourceMind
 
 **Chat with your documents and videos — in any language — with answers cited back to the exact page or timestamp.**
 
+**Live demo: [15-252-148-65.sslip.io](https://15-252-148-65.sslip.io)** (open sign-up). It runs on a single AWS EC2 instance that is stopped between sessions to save cost, so it may occasionally be offline.
+
 A multi-modal **RAG** platform: ingest PDFs or videos (YouTube, Google Drive, or a file upload — video is handled via transcription), then interrogate them in natural language over real-time streamed answers with page/segment citations.
 
-> **SourceMind 2.0** (branch `sourcemind-2.0`) adds **validated citations** (only passages the answer actually cites are shown; invented citation numbers are dropped), an **insufficient-evidence answer** ("I could not find this in the provided sources"), retrieval and security fixes, multi-user auth with per-user isolation, a choice of **LLM provider** (Groq / DeepSeek / Cloudflare, never switched silently), an **MCP server**, 81 backend tests, and an evaluation harness. See [Current limitations](#current-limitations) for what is *not* done.
+> **SourceMind 2.0** adds **validated citations** (only passages the answer actually cites are shown; invented citation numbers are dropped), an **insufficient-evidence answer** ("I could not find this in the provided sources"), retrieval and security fixes, multi-user auth with per-user isolation, a choice of **LLM provider** (Groq / DeepSeek / Cloudflare / Gemini), an **MCP server**, an evaluation harness, 161 backend tests, and a production deployment on **AWS** with continuous deployment. See [Current limitations](#current-limitations) for what is *not* done.
 
 <br>
 
@@ -43,10 +45,10 @@ Most RAG demos split a document into fixed chunks, embed them, retrieve the top-
 ## Features
 
 **Ingestion**
-- 📄 **PDFs** — drag & drop, up to 100 MB / 500+ pages (PyMuPDF, page numbers preserved)
-- 🎬 **Videos, three ways** — paste a **YouTube** link, paste a public **Google Drive** link, or **drag & drop a video file** (mp4/mov/mkv/webm/avi/m4v)
-- 🌍 **Any language → English** — non-English sources are translated at ingestion (Whisper's translate task for video, Groq for PDFs), so you always chat in English
-- ⚡ **Non-blocking** — ingestion runs in FastAPI background tasks; CPU-heavy work (Whisper, embeddings, PDF parsing) is offloaded to threads so the API never freezes
+- **PDFs** — drag & drop, up to 100 MB / 500+ pages (PyMuPDF, page numbers preserved)
+- **Videos, three ways** — paste a **YouTube** link, paste a public **Google Drive** link, or **drag & drop a video file** (mp4/mov/mkv/webm/avi/m4v)
+- **Any language → English** — non-English sources are translated at ingestion (Whisper's translate task for video, Groq for PDFs), so you always chat in English
+- **Non-blocking** — an upload returns immediately; a durable Postgres job queue hands it to a separate worker process, which does the CPU-heavy work (Whisper, embeddings, PDF parsing), so chat never slows down
 
 **Retrieval & generation**
 - **Hierarchical chunking** — small ~300-*character* children are embedded/searched; larger ~1500-character parents are what the LLM actually reads (token-aware sizing is a 2.0 fix)
@@ -59,10 +61,10 @@ Most RAG demos split a document into fixed chunks, embed them, retrieve the top-
 - **Cross-document chat** — a global endpoint answers across your *entire* library at once
 
 **Evaluation & UX**
-- 📊 **RAGAS self-check** runs after each ingestion (faithfulness, answer relevancy, context recall, context precision), scored by Mistral to stay within free-tier limits. The questions are LLM-generated from the source's *opening chunks*, so treat these scores as a smoke test, not a benchmark
-- ✨ **Editorial UI** — a warm, light "library" theme (React + Tailwind + Framer Motion) with Markdown-rendered answers and collapsible, numbered citations
-- 🔌 **MCP server** — `list_sources`, `search_sources`, `get_passage`, `ask_sources` for Claude Desktop, MCP Inspector or any agent ([details](#mcp-server))
-- 💸 **Free model stack by default** — Groq LLMs + local HuggingFace embeddings + local faster-whisper; DeepSeek or Cloudflare Workers AI selectable with one setting
+- **RAGAS self-check** runs after each ingestion (faithfulness, answer relevancy, context recall, context precision), scored by Mistral to stay within free-tier limits. The questions are LLM-generated from the source's *opening chunks*, so treat these scores as a smoke test, not a benchmark
+- **Editorial UI** — a warm, light "library" theme (React + Tailwind + Framer Motion) with Markdown-rendered answers and collapsible, numbered citations
+- **MCP server** — `list_sources`, `search_sources`, `get_passage`, `ask_sources` for Claude Desktop, MCP Inspector or any agent ([details](#mcp-server))
+- **Free model stack by default** — Groq LLMs + local HuggingFace embeddings + local faster-whisper; DeepSeek or Cloudflare Workers AI selectable with one setting
 
 ---
 
@@ -79,10 +81,10 @@ Most RAG demos split a document into fixed chunks, embed them, retrieve the top-
 | MCP | official Python MCP SDK (`mcp` 1.12, stdio transport) |
 | Tests | pytest (fake LLM; real Postgres + Qdrant for isolation/MCP tests) · ruff · GitHub Actions |
 | Evaluator LLM | Mistral `mistral-small-latest` (falls back to the Groq fast model) |
-| Transcription | faster-whisper `small` — local, CTranslate2 int8 |
+| Transcription | faster-whisper (`small` by default, `base` on the AWS deployment) — local, CTranslate2 int8 |
 | Agent / RAG | LangChain + a compiled LangGraph `StateGraph` |
 | Evaluation | RAGAS |
-| Infra | Docker Compose |
+| Infra | Docker Compose · Caddy (automatic HTTPS) · AWS (EC2, S3, CloudWatch, Systems Manager) · GitHub Actions CI/CD |
 
 ---
 
@@ -92,9 +94,11 @@ Most RAG demos split a document into fixed chunks, embed them, retrieve the top-
 flowchart TD
     UI["React UI<br/>(Vite · Tailwind · Framer Motion)"] -->|REST + SSE| API[FastAPI]
 
-    API -->|PDF| DOC["Document pipeline<br/>PyMuPDF → translate? → hierarchical chunk"]
-    API -->|YouTube / Drive link| VURL["Video pipeline<br/>yt-dlp → audio"]
-    API -->|Video file upload| VFILE["Video pipeline<br/>ffmpeg → audio"]
+    API -->|upload / link| QUEUE[("Job queue<br/>(Postgres)")]
+    QUEUE --> WORKER["Ingestion worker<br/>(separate process)"]
+    WORKER -->|PDF| DOC["Document pipeline<br/>PyMuPDF → translate? → hierarchical chunk"]
+    WORKER -->|YouTube / Drive link| VURL["Video pipeline<br/>yt-dlp → audio"]
+    WORKER -->|Video file upload| VFILE["Video pipeline<br/>ffmpeg → audio"]
 
     VURL --> WHISPER["faster-whisper<br/>(translate → English)"]
     VFILE --> WHISPER
@@ -116,10 +120,27 @@ flowchart TD
     ANS --> VAL["citation check<br/>keep cited + valid refs · evidence status"]
     VAL -->|"SSE: tokens → citations → evidence"| UI
 
-    API -.->|after ingest| RAGAS["RAGAS self-check<br/>(Mistral)"] --> PG
+    WORKER -.->|after ingest| RAGAS["RAGAS self-check<br/>(Mistral)"] --> PG
 ```
 
 **Request path for a chat query:** `GET /api/chat/stream` → LangGraph router → `retrieve()` → hybrid search → `stream_grounded_answer()`, streamed back as SSE. Retrieved child chunks are swapped for their full parent chunks before the model sees them, and every retrieval is filtered by `source_id` (omitted for global chat). After the last token, the server parses the `[n]` citations, drops numbers that don't point at a passage the model was shown, and sends only the cited passages plus an `evidence` status. All three strategies (simple, comparative, multi-hop) share this one answer path.
+
+---
+
+## Results
+
+Measured with the evaluation harness ([method](docs/EVALUATION.md), [full report](eval/REPORT.md)) on a 43-question pilot set over 12 public documents: factoid, exact-ID, paraphrased, comparative, multi-hop, follow-up and 10 unanswerable questions, each with a gold page. Groq `gpt-oss-120b` / `gpt-oss-20b`, judged by DeepSeek. Numbers in brackets are 95% bootstrap confidence intervals.
+
+| Metric | Result |
+|---|---|
+| Answer correct | 79% (64–91) |
+| Correct refusals on unanswerable questions | 90% (70–100) |
+| False refusals on answerable questions | 12% |
+| Gold page in the top 5 retrieved (hit@5) | 76% (61–91) |
+| Inline citation precision | 74% |
+| Latency, median / p95 | 15.2 s / 33.3 s |
+
+This is a small pilot set I wrote and labelled myself, so the intervals are wide; paraphrased and follow-up questions are the weakest categories. Source: [`eval/results/v2_crag_groq/scores.json`](eval/results/v2_crag_groq/scores.json).
 
 ---
 
@@ -244,23 +265,29 @@ Set `LLM_PROVIDER` in `backend/.env` and restart the backend to pick the **prima
 ```
 sourcemind/
 ├── backend/
-│   ├── main.py               # FastAPI app + lifespan (marks interrupted ingest jobs failed)
+│   ├── main.py               # FastAPI app + lifespan (migrations, DB connections)
+│   ├── worker.py             # ingestion worker (its own container in prod)
 │   ├── mcp_server.py         # MCP server (stdio)        mcp_demo_client.py  # stdio client demo
 │   ├── api/routes/           # ingest · chat · global_chat · sources · evaluate
 │   ├── core/
 │   │   ├── document_pipeline.py   video_pipeline.py   chunker.py
 │   │   ├── embedder.py            bm25_index.py       hybrid_search.py
 │   │   ├── rag_engine.py          agent_router.py     evaluator.py
-│   │   └── llm_providers.py       source_tools.py     # provider selection · MCP tool layer
+│   │   ├── llm_providers.py       source_tools.py     # provider selection · MCP tool layer
+│   │   └── job_queue.py   quota.py   ratelimit.py   logging_setup.py
 │   ├── db/                   # postgres.py · qdrant.py · migrations.py (runner)
 │   ├── migrations/           # numbered schema migrations, applied on startup
 │   ├── utils/                # audio.py · streaming.py · url_safety.py
-│   ├── tests/                # pytest: citations, retrieval, security, providers, isolation, MCP
+│   ├── tests/                # pytest: citations, retrieval, security, auth, quotas, job queue, isolation, MCP
 │   └── requirements.txt
 ├── eval/                     # benchmark harness: corpus manifest, question pipeline, runner, scorer
 ├── docs/                     # roadmap · decisions · progress · evaluation method · demo script
 ├── frontend/src/             # pages · components · hooks · api client
-└── docker-compose.yml
+├── backup/                   # backup / restore scripts (Postgres dump + Qdrant snapshot, S3 copy)
+├── deploy/aws/               # EC2 setup script, CloudWatch overlay, SSM deploy document
+├── .github/workflows/        # ci.yml (tests, lint, build) · deploy.yml (OIDC + SSM deploy)
+├── docker-compose.yml        # local development
+└── docker-compose.prod.yml   # production: Caddy → nginx → backend + worker
 ```
 
 ---
@@ -305,7 +332,7 @@ The stdio demo client run is verified; MCP Inspector and Claude Desktop use the 
 
 ```bash
 cd backend && python -m pip install -r ../requirements-dev.txt
-python -m pytest tests -q          # 63 tests
+python -m pytest tests -q          # 161 tests (the real-database ones skip without Docker)
 python -m ruff check . ../eval
 ```
 
@@ -326,12 +353,12 @@ These are unit and integration tests with a fake LLM. Answer quality is measured
 
 ## Current limitations
 
-- **No full benchmark result yet.** The as-shipped baseline this was meant to compare against no longer exists in this repo's history (its `v1-as-shipped` tag was lost), so the only measurement is the current 2.0 pipeline alone (`eval/results/v2_crag_groq/`) against a 43-question pilot set — this README claims no accuracy numbers against a baseline. The per-source RAGAS scores are a synthetic self-check, not a benchmark.
+- **No comparison against a baseline yet.** The as-shipped baseline this was meant to compare against no longer exists in this repo's history (its `v1-as-shipped` tag was lost), so the only measurement is the current 2.0 pipeline alone on the 43-question pilot set ([Results](#results)); the frozen test set has not been run. The per-source RAGAS scores are a synthetic self-check, not a benchmark.
 - **`docker-compose.yml` is for local development** (`--reload`, mounted source, the Vite dev server). `docker-compose.prod.yml` is the production-shaped build (compiled frontend served by nginx, no source mounts, DB ports not published) — see "Before you deploy anywhere public" below before putting either on the internet.
 - **MCP (`mcp_server.py`) has no per-user auth.** It's a local stdio tool with unrestricted access to every source, by design — not yet part of the authenticated web app surface.
 - **Automatic fallback covers only the free providers** (groq, cloudflare, gemini), chained via LangChain's `.with_fallbacks()`. DeepSeek (paid) is never auto-selected — if every free provider is exhausted, the chat shows a clear error and you switch `LLM_PROVIDER` to `deepseek` by hand. `/health` also still reports only the configured primary, not which provider actually answered.
 - **Chunk sizes are in characters**, not tokens.
-- **Ingestion runs through a durable Postgres-backed queue** (`ingest_jobs`, `backend/core/job_queue.py`), not a FastAPI `BackgroundTask`. A restart requeues any job still in flight instead of failing it. It's at-least-once, and re-runs are idempotent: each pipeline first clears any earlier attempt's chunks (Postgres + Qdrant), so a re-run after a crash never duplicates content, and a failure part-way leaves no orphaned chunks. The upload is deleted only once the job is recorded as done, and the post-ingest RAGAS check runs after that, so a crash during evaluation never re-ingests the source. In the prod stack the worker is its own container (`backend/worker.py`), so transcription and embedding never slow down chat; local dev runs it inside the API (`RUN_INGEST_WORKER`). Each running job holds a heartbeat lease: only a job whose worker stopped heartbeating for 2 minutes is requeued, so restarting the API never hands out a job that's still in progress, and a graceful worker stop releases its job immediately. Tested by restarting the API, stopping the worker, and `docker kill`-ing it mid-ingest: every job finished exactly once with no duplicate chunks.
+- **Ingestion runs through a durable Postgres-backed queue** (`ingest_jobs`, `backend/core/job_queue.py`), not a FastAPI `BackgroundTask`. A job interrupted by a crash is requeued once its heartbeat lease expires, instead of being failed. It's at-least-once, and re-runs are idempotent: each pipeline first clears any earlier attempt's chunks (Postgres + Qdrant), so a re-run after a crash never duplicates content, and a failure part-way leaves no orphaned chunks. The upload is deleted only once the job is recorded as done, and the post-ingest RAGAS check runs after that, so a crash during evaluation never re-ingests the source. In the prod stack the worker is its own container (`backend/worker.py`), so transcription and embedding never slow down chat; local dev runs it inside the API (`RUN_INGEST_WORKER`). Each running job holds a heartbeat lease: only a job whose worker stopped heartbeating for 2 minutes is requeued, so restarting the API never hands out a job that's still in progress, and a graceful worker stop releases its job immediately. Tested by restarting the API, stopping the worker, and `docker kill`-ing it mid-ingest: every job finished exactly once with no duplicate chunks.
 - **The off-topic gate is partial, by measurement.** `RELEVANCE_MIN_SCORE=0.15` (MiniLM cosine of the question's best match) short-circuits about 45% of clearly off-topic questions asked of a single document, before any LLM call, and blocks none of the pilot's answerable questions (`eval/results/relevance_gate/calibration.json`, from `python -m eval.tools.relevance_calibration`). It can't go higher yet: follow-up questions are the lowest-scoring real ones (0.21) because retrieval doesn't see chat history. In global chat over many documents it catches almost nothing. Everything it lets through still gets the LLM's own "not found" abstention.
 - **Schema changes are versioned migrations** (`backend/migrations/NNNN_*.sql`, runner in `backend/db/migrations.py`), applied automatically on backend startup under a Postgres advisory lock, each in its own transaction. An applied migration is checksummed and must never be edited; the backend refuses to start if one was, or if the database is newer than the code.
 - **Daily quotas live in Postgres** (`usage_daily`, `backend/core/quota.py`): per user and globally, per UTC day, for chat, ingest and evaluate, so they survive restarts. The per-user check is atomic; the global cap is a soft cap that can overshoot by a few requests under heavy concurrency.
@@ -409,7 +436,7 @@ docker compose -f docker-compose.prod.yml logs backend worker | grep '"level": "
 
 ## Roadmap
 
-Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth · a production (non-dev) Docker Compose file · a durable ingestion job queue.
+Done in 2.0: evaluation harness · retrieval fixes (variant fusion, cached BM25) · validated citations + insufficient-evidence answer · SSRF / upload hardening · provider selection · corrective re-retrieval (CRAG) · MCP server · backend tests · backend tests in CI · multi-user auth with per-user retrieval isolation · per-user/per-IP rate limiting on chat, ingest, evaluate and auth · a production (non-dev) Docker Compose file · a durable ingestion job queue with a separate worker · structured JSON logging · versioned migrations · backups with an off-site S3 copy · AWS deployment with continuous deployment (OIDC + Systems Manager) and CloudWatch logs.
 
 Next: run the full benchmark (2.0 alone, or against a rebuilt as-shipped baseline) · cross-encoder reranker ablation · an eval smoke gate in CI · a measured tool-calling agent compared against the fixed pipeline.
 
