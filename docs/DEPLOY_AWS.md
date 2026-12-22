@@ -318,6 +318,15 @@ audience `sts.amazonaws.com` → Add provider.
    → Next → attach `SourceMindGitHubDeploy` → name **`sourcemind-github-deploy`** → Create role.
    Copy its **ARN** from the role's page.
 
+   **If the Deploy run fails with "Not authorized to perform
+   sts:AssumeRoleWithWebIdentity"**, the `sub` doesn't match what GitHub
+   sends. Newer repositories get IDs in it, e.g.
+   `repo:<user>@<user id>/<repo>@<repo id>:environment:production`, which
+   also stops a re-created account or repo with the same name from using the
+   role. The workflow's first step, *Show the OIDC claims AWS will check*,
+   prints the exact `sub` (decoded claims only, never the token): copy it
+   into the trust policy as is.
+
 ### e. Tell the workflow (GitHub repo → Settings → Secrets and variables → Actions → **Variables**)
 
 | Name | Value |
