@@ -48,8 +48,19 @@ jobs:
       COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
       INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
     steps:
+      # Prints only the decoded claims AWS's trust policy matches on, never
+      # the token itself, so a trust-policy mismatch is visible in the log.
+      - name: Show the OIDC claims AWS will check
+        run: |
+          curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" \
+          | python3 -c 'import sys,json,base64
+          t=json.load(sys.stdin)["value"]; p=t.split(".")[1]; p+="="*(-len(p)%4)
+          c=json.loads(base64.urlsafe_b64decode(p))
+          print(json.dumps({k:c.get(k) for k in ("sub","aud","iss","repository","environment","ref","job_workflow_ref")}, indent=2))'
+
       - name: Sign in to AWS (OIDC, no stored keys)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
