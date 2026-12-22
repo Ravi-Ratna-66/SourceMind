@@ -14,6 +14,10 @@ from config import settings
 
 log = logging.getLogger(__name__)
 
+# ~384-dim vector + payload is roughly 10-15 KB of JSON per point, so 256
+# points stay far below Qdrant's 32 MB request limit.
+UPSERT_BATCH_SIZE = 256
+
 
 class QdrantStore:
     _client: Optional[AsyncQdrantClient] = None
@@ -77,15 +81,19 @@ class QdrantStore:
         embeddings: list[list[float]],
         payloads: list[dict[str, Any]],
     ) -> list[str]:
+        """Upserts in batches: Qdrant rejects any request body over 32 MB, and a
+        large PDF (thousands of chunks) sent in one request exceeds that. A
+        failure part-way is cleaned up by the pipeline's clear_quietly()."""
         ids = [str(uuid.uuid4()) for _ in embeddings]
         points = [
             qm.PointStruct(id=pid, vector=vec, payload=payload)
             for pid, vec, payload in zip(ids, embeddings, payloads)
         ]
-        await cls.client().upsert(
-            collection_name=settings.QDRANT_COLLECTION,
-            points=points,
-        )
+        for i in range(0, len(points), UPSERT_BATCH_SIZE):
+            await cls.client().upsert(
+                collection_name=settings.QDRANT_COLLECTION,
+                points=points[i:i + UPSERT_BATCH_SIZE],
+            )
         return ids
 
     @classmethod
